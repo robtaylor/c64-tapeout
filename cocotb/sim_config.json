@@ -45,7 +45,7 @@
     }
   ],
 
-  "_comment_video": "Video-streaming tap (gpu-eda/Jacquard#184): emits one byte per pixel (colorIndex[3..0], hsync, vsync packed LSB-first) on enablepixel strobe, over a UNIX socket. Render with docs/spikes/video-streaming-tap/c64_video_renderer.py. Net names verified against the post-PnR netlist.",
+  "_comment_video": "Video-streaming tap (gpu-eda/Jacquard#184): emits one byte per pixel on the enablepixel strobe over a UNIX socket, signals packed LSB-first in list order. chip_core drives bidir[1+i] = colorIndex[i], so bit0 = pad4 = colorIndex[3] .. bit3 = pad1 = colorIndex[0] (colour nibble bit-reversed), bit4 = hsync (pad5), bit5 = vsync (pad6), both active high. Verified on the post-PnR netlist with the bring-up ROM (scripts/build_bringup_rom.py, scripts/check_bringup_frames.py). Render with Jacquard docs/architecture/decisions/spikes/video-streaming-tap/c64_video_renderer.py, which decodes this order.",
   "signal_streams": [
     {
       "name": "video",

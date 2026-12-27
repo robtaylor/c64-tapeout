@@ -1,0 +1,15 @@
+{
+  "_comment": "Expected steady-state VIC output for c64_bringup_rom.bin. Raster line r: border colour (r // band_lines) & 15 for r < frame_counter_from_line, else a frame counter that increments once per frame. The first line of each band may carry the previous band's colour for up to ~30 CPU cycles (loop latency). Display window: display_lines, 8 px per column; column c shows colour c % colour_ram_mod where g_byte has a 1 bit (MSB = leftmost pixel) and bg_colour where it has a 0. hsync and vsync are active high. first_border is the colour written by the first instructions after reset.",
+  "first_border": 1,
+  "bg_colour": 2,
+  "g_byte": 240,
+  "band_lines": 16,
+  "frame_counter_from_line": 256,
+  "colour_ram_mod": 16,
+  "display_lines": [
+    51,
+    250
+  ],
+  "display_columns": 40,
+  "raster_lines": 312
+}
