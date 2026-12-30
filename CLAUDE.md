@@ -33,6 +33,7 @@ handoff is the only doc that gets deleted.**
 nix develop            # Enter dev shell (LibreLane 3.0 + GHDL + cocotb)
 make clone-pdk         # Fetch GF180MCU PDK
 make sim               # cocotb RTL simulation
+make librelane-synth   # LibreLane lint + synthesis only (what CI runs)
 make librelane-pdn     # Fast PnR iteration (skip DRC/LVS)
 make librelane         # Full signoff flow
 make jacquard-ir       # Jacquard timing IR (stage 1)

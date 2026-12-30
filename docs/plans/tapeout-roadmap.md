@@ -8,7 +8,7 @@ Land [ADR 0004](../adr/0004-external-qspi-psram.md): rip on-die SRAM out of `chi
 
 ## Where things stand (2026-06-30 — end of phase-1)
 
-- WS1 (flow infra): ✓ Nix shell builds on aarch64-darwin (dropped `ghdl-mcode` per flake.nix). LibreLane 3.0.0 from FOSSI cache works. Homebrew GHDL handles VHDL synth out-of-band.
+- WS1 (flow infra): ✓ Nix shell builds on aarch64-darwin. LibreLane 3.0.0 from FOSSI cache works. The shell's `ghdl-bin` handles VHDL synth.
 - WS2 (RTL): ✓ T65 + VIC-II + CIA + bus logic + cycle sequencer + ROMs all wired through `chip_core`. Cocotb smoke passes.
 - WS3 (cocotb): ✓ `make sim-smoke` passes under Verilator (chip_core boots, VIC HSYNC pulses, CPU drives VIC/CIA addresses).
 - WS4 (GHDL → Yosys): ✓ `make synth-test` → 255K cells, 1 benign tri-state warning.
