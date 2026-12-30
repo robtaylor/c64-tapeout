@@ -313,6 +313,39 @@ async def test_boot_smoke(dut):
     )
 
 
+@cocotb.test()
+async def test_reset_release(dut):
+    """Reset asserts at once, and releases on the second clock edge after the pin
+    does, wherever in the clock cycle the pin moves."""
+    period, high = 15625, 7813
+    cocotb.start_soon(Clock(dut.clk, period, unit="ps", period_high=high).start())
+    await reset(dut)
+
+    for offset in range(500, period, 1900):
+        for _ in range(4):
+            await RisingEdge(dut.clk)
+        assert int(dut.rst_core_n.value) == 1, "the core didn't come out of reset"
+
+        await Timer(offset, unit="ps")
+        dut.rst_n.value = 0
+        await Timer(1, unit="ps")
+        assert int(dut.rst_core_n.value) == 0, "reset waited for the clock"
+        for _ in range(3):
+            await RisingEdge(dut.clk)
+
+        await Timer(offset, unit="ps")
+        dut.rst_n.value = 1
+        # Look just before and just after each of the next two edges.
+        for edge in (1, 2):
+            wait = period - offset - 1 if edge == 1 else period - 2
+            await Timer(wait, unit="ps")
+            assert int(dut.rst_core_n.value) == 0, f"released before edge {edge}"
+            await Timer(2, unit="ps")
+            assert int(dut.clk.value) == 1, "the test lost track of the clock"
+        assert int(dut.rst_core_n.value) == 1, "not released on the second edge"
+        assert int(dut.clk32_div.value) == 0, "clk32 rose as reset was released"
+
+
 # --------------------------------------------------------------------- #
 #  Runner
 # --------------------------------------------------------------------- #

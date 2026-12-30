@@ -105,7 +105,7 @@ PL_RESIZER_SETUP_SLACK_MARGIN: 0.1
 GRT_RESIZER_SETUP_SLACK_MARGIN: 0.1
 
 # Sign-off setup corners = typical (tt) only. In the slow corner (ss_125C_4v50),
-# paths from rst_n_PAD straight to flop resets miss, and so do a few reg-reg paths.
+# a few reg-reg paths miss, and so do a few flops' reset recovery checks.
 # The QSPI chip selects, the original reason for this, now pass at every corner
 # (ADR 0005, 2026-12-30 amendment).
 # HOLD is unaffected by this (HoldViolations forces all-corner checking) and

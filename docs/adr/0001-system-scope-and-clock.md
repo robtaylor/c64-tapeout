@@ -37,6 +37,8 @@ GF180MCU 9T cells at TT/25°C can close timing at 25 MHz comfortably (proven by 
 
 So RAM is now a full 64 KB (external, not the original 8 KB) and the ROMs are a re-flashable flash image (not compile-time constants); the now-obsolete "8KB RAM" / "compile-time ROM" consequences and on-die-SRAM alternatives have been removed from the sections below (their history lives in ADR 0003/0004/0005). The **clock decision (item 4) is unaffected** — indeed the 64 MHz pad domain exists *because* of this external-QSPI memory: a 32 MHz SCK needs a 64 MHz controller clock (`f_sck = f_clk / (2·(CLK_DIV+1))`).
 
+**Amendment (2026-12-30) — the reset pin is synchronized.** `rst_n_PAD` used to go straight to the flops, so when it was released, some could leave reset a cycle before others. Two flops in `chip_core.sv` now make `rst_core_n`, which resets everything else. The core still goes into reset with the pin, clock or no clock. It comes out on the second `clk` edge after the pin is released, and `clk32` starts low. `test_reset_release` in `cocotb/chip_core_tb.py` checks this for releases all through the clock period. `chip_top.sdc` no longer times the pin, only the paths from `rst_core_n`.
+
 ## Alternatives considered
 
 - **Full 64KB + 2×2 slot** — rejected because a full *on-die* memory would need ~85 SRAM macros and a much larger, more expensive die; this is a test chip proving the concept in a 1×1 slot. (Full 64KB was later achieved *off-die* — see [ADR 0004](0004-external-qspi-psram.md).)
