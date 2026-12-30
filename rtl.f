@@ -10,6 +10,9 @@ src/sram_wrapper.sv
 
 # ROMs (KERNAL/BASIC/CHARGEN) are external QSPI flash — ADR 0005, no on-die RTL.
 
+# THROWAWAY PnR capacity probe
+src/rom_probe_sram.sv
+
 # Tapeout integration
 src/chip_core.sv
 src/chip_top.sv

@@ -25,6 +25,10 @@ VERILOG_FILES:
 # On-die 5V ZP/stack SRAM (2× sram256x8; instantiates the macro under USE_SRAM_MACROS)
 - dir::../src/zpstack_sram.sv
 
+# THROWAWAY PnR capacity probe (25× sram512x8). Delete with the MACROS entry
+# and the chip_core instantiation once the macro-count ceiling is known.
+- dir::../src/rom_probe_sram.sv
+
 # ROMs (KERNAL/BASIC/CHARGEN) are external QSPI flash — ADR 0005, no on-die RTL.
 
 # Tapeout integration
@@ -265,10 +269,73 @@ MACROS:
       "i_chip_core.zpstack_u.macro[0].macro_inst": { location: [1600, 900], orientation: N }
       "i_chip_core.zpstack_u.macro[1].macro_inst": { location: [2200, 900], orientation: N }
 
+  # ---------------------------------------------------------------------
+  # THROWAWAY PnR capacity probe — 25 × gf180mcu_fd_ip_sram__sram512x8m8wm1
+  # ---------------------------------------------------------------------
+  # Empirical test of the macro-count ceiling (src/rom_probe_sram.sv). Same
+  # 5V-native corner discipline as the 256x8 above — genuine 5v00/5v50/4v50
+  # libs, never a 3.3V lib aliased under a 5V key (ADR 0004 §9).
+  #
+  # Macro is 431.86 × 484.88 µm — SAME WIDTH as the 256x8, only taller, so
+  # the Metal4 vertical strap recipe in pdn_cfg.tcl transfers unchanged.
+  #
+  # Placement: 5×5 CLUSTERED block in the upper core, NOT scattered. Channels
+  # are ~20 µm = exactly two 10 µm macro halos, so the halos just touch and the
+  # block reads as one clean placement blockage — no orphan stdcell slivers
+  # trapped between macros. (The first attempt scattered the macros 6×6 with
+  # 28 µm channels; the ~8 µm of each channel left after halos was too narrow
+  # for a legal cell row, so detailed placement failed to legalise 177 cells →
+  # DPL-0036. Cluster + leave contiguous logic area is the fix.)
+  # Block x[550,2790] y[2130,4635]; leaves a contiguous ~5.1 mm² lower region
+  # (where the ZP/stack pair at y=900 sits) + a ~1.75 mm² right strip for logic.
+  # To walk the ladder down, cut trailing entries AND match N in chip_core:
+  #   25 = colour RAM + 12 KB | 17 = + 8 KB | 9 = + CHARGEN 4 KB | 1 = colour RAM
+  gf180mcu_fd_ip_sram__sram512x8m8wm1:
+    gds:
+      - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/gds/gf180mcu_fd_ip_sram__sram512x8m8wm1.gds
+    lef:
+      - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/lef/gf180mcu_fd_ip_sram__sram512x8m8wm1.lef
+    vh:
+      - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/verilog/gf180mcu_fd_ip_sram__sram512x8m8wm1__blackbox.v
+    lib:
+      "*_tt_025C_5v00":
+        - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/lib/gf180mcu_fd_ip_sram__sram512x8m8wm1__tt_025C_5v00.lib
+      "*_ff_n40C_5v50":
+        - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/lib/gf180mcu_fd_ip_sram__sram512x8m8wm1__ff_n40C_5v50.lib
+      "*_ss_125C_4v50":
+        - dir::../gf180mcu/gf180mcuD/libs.ref/gf180mcu_fd_ip_sram/lib/gf180mcu_fd_ip_sram__sram512x8m8wm1__ss_125C_4v50.lib
+    instances:
+      "i_chip_core.rom_probe_u.macro[0].macro_inst": { location: [550, 2130], orientation: N }
+      "i_chip_core.rom_probe_u.macro[1].macro_inst": { location: [1002, 2130], orientation: N }
+      "i_chip_core.rom_probe_u.macro[2].macro_inst": { location: [1454, 2130], orientation: N }
+      "i_chip_core.rom_probe_u.macro[3].macro_inst": { location: [1906, 2130], orientation: N }
+      "i_chip_core.rom_probe_u.macro[4].macro_inst": { location: [2358, 2130], orientation: N }
+      "i_chip_core.rom_probe_u.macro[5].macro_inst": { location: [550, 2635], orientation: N }
+      "i_chip_core.rom_probe_u.macro[6].macro_inst": { location: [1002, 2635], orientation: N }
+      "i_chip_core.rom_probe_u.macro[7].macro_inst": { location: [1454, 2635], orientation: N }
+      "i_chip_core.rom_probe_u.macro[8].macro_inst": { location: [1906, 2635], orientation: N }
+      "i_chip_core.rom_probe_u.macro[9].macro_inst": { location: [2358, 2635], orientation: N }
+      "i_chip_core.rom_probe_u.macro[10].macro_inst": { location: [550, 3140], orientation: N }
+      "i_chip_core.rom_probe_u.macro[11].macro_inst": { location: [1002, 3140], orientation: N }
+      "i_chip_core.rom_probe_u.macro[12].macro_inst": { location: [1454, 3140], orientation: N }
+      "i_chip_core.rom_probe_u.macro[13].macro_inst": { location: [1906, 3140], orientation: N }
+      "i_chip_core.rom_probe_u.macro[14].macro_inst": { location: [2358, 3140], orientation: N }
+      "i_chip_core.rom_probe_u.macro[15].macro_inst": { location: [550, 3645], orientation: N }
+      "i_chip_core.rom_probe_u.macro[16].macro_inst": { location: [1002, 3645], orientation: N }
+      "i_chip_core.rom_probe_u.macro[17].macro_inst": { location: [1454, 3645], orientation: N }
+      "i_chip_core.rom_probe_u.macro[18].macro_inst": { location: [1906, 3645], orientation: N }
+      "i_chip_core.rom_probe_u.macro[19].macro_inst": { location: [2358, 3645], orientation: N }
+      "i_chip_core.rom_probe_u.macro[20].macro_inst": { location: [550, 4150], orientation: N }
+      "i_chip_core.rom_probe_u.macro[21].macro_inst": { location: [1002, 4150], orientation: N }
+      "i_chip_core.rom_probe_u.macro[22].macro_inst": { location: [1454, 4150], orientation: N }
+      "i_chip_core.rom_probe_u.macro[23].macro_inst": { location: [1906, 4150], orientation: N }
+      "i_chip_core.rom_probe_u.macro[24].macro_inst": { location: [2358, 4150], orientation: N }
+
 PDN_MACRO_CONNECTIONS:
-# Regex matches both macro instances. PDN_MACRO_CONNECTIONS is treated as
-# regex by OpenROAD's pdngen — bracket-escaping in YAML strings is fiddly,
-# so we sidestep it with `.` (any char). Macro power pins are VDD/VSS.
+# Regex matches every `macro_inst` — the 2 ZP/stack sram256x8 AND the 25
+# probe sram512x8. PDN_MACRO_CONNECTIONS is treated as regex by OpenROAD's
+# pdngen — bracket-escaping in YAML strings is fiddly, so we sidestep it
+# with `.` (any char). Macro power pins are VDD/VSS on both cell types.
 - '.*macro_inst VDD VSS VDD VSS'
 
 FP_MACRO_HORIZONTAL_HALO: 10

@@ -233,3 +233,39 @@ add_pdn_stripe -grid pdn_c64_sram -layer Metal4 \
 add_pdn_stripe -grid pdn_c64_sram -layer Metal4 \
     -width 4 -offset 46 -spacing 0.28 \
     -pitch 50 -starts_with GROUND -number_of_straps 7
+
+# ---------------------------------------------------------------------
+# THROWAWAY: 25 × 5V SRAM 512×8 macros (PnR capacity probe) — Metal4 straps
+# ---------------------------------------------------------------------
+# Identical recipe to pdn_c64_sram above, and that is not a coincidence: the
+# 512×8 macro is 431.86 × 484.88 µm versus the 256×8's 431.86 × 340.88 — the
+# SAME WIDTH, only taller. The straps are Metal4, which is the VERTICAL layer
+# here (PDN_VERTICAL_LAYER=Metal4), so the bracket pitch of 432 ≈ macro width
+# and the 7-strap interior grid both pitch across X and transfer unchanged.
+# The taller macro just means the vertical straps run longer.
+#
+# A separate grid (not simply widening -cells above) because pdngen keys strap
+# geometry per grid, and keeping them distinct means the probe can be deleted
+# as one block without disturbing the silicon-proven ZP/stack grid.
+#
+# Delete this whole block along with src/rom_probe_sram.sv once the
+# macro-count ceiling is known.
+define_pdn_grid \
+    -macro \
+    -cells gf180mcu_fd_ip_sram__sram512x8m8wm1 \
+    -name pdn_c64_sram512 \
+    -starts_with POWER \
+    -halo "$::env(PDN_HORIZONTAL_HALO) $::env(PDN_VERTICAL_HALO)"
+
+add_pdn_connect -grid pdn_c64_sram512 \
+    -layers "$::env(PDN_VERTICAL_LAYER) $::env(PDN_HORIZONTAL_LAYER)"
+add_pdn_connect -grid pdn_c64_sram512 \
+    -layers "$::env(PDN_VERTICAL_LAYER) Metal3"
+
+add_pdn_stripe -grid pdn_c64_sram512 -layer Metal4 \
+    -width 2.36 -offset 1.18 -spacing 0.28 \
+    -pitch 432 -starts_with GROUND -number_of_straps 2
+
+add_pdn_stripe -grid pdn_c64_sram512 -layer Metal4 \
+    -width 4 -offset 46 -spacing 0.28 \
+    -pitch 50 -starts_with GROUND -number_of_straps 7

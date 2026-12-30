@@ -297,6 +297,25 @@ module chip_core #(
     );
 
     // -----------------------------------------------------------------
+    // PnR capacity probe — 25 × sram512x8 (THROWAWAY, see rom_probe_sram.sv)
+    // -----------------------------------------------------------------
+    // Measures how many 512×8 macros the 1×1 floorplan can place/PDN/route
+    // before the real CHARGEN + colour-RAM conversions are designed. Driven
+    // from the live memory bus so the input cones are representative; its
+    // output folds into the heartbeat pad below so nothing gets stripped.
+    // DELETE once the capacity ceiling is known.
+    wire probe_xor;
+
+    rom_probe_sram #(.N(25)) rom_probe_u (
+        .clk       (clk32),
+        .addr      (ram_addr[8:0]),
+        .din       (ram_dout),
+        .we        (ram_we),
+        .ce        (ram_ce),
+        .probe_xor (probe_xor)
+    );
+
+    // -----------------------------------------------------------------
     // Heartbeat counter (1 Hz at 32 MHz → bit 24)
     // -----------------------------------------------------------------
     reg [24:0] heartbeat_ctr;
@@ -326,8 +345,9 @@ module chip_core #(
             out_drive[pi] = 1'b0;
         end
 
-        // Heartbeat
-        out_drive[PAD_HEARTBEAT] = heartbeat_ctr[24];
+        // Heartbeat. XORed with the PnR probe fold (THROWAWAY) so the 25
+        // sram512x8 macros have an observable sink and survive synthesis.
+        out_drive[PAD_HEARTBEAT] = heartbeat_ctr[24] ^ probe_xor;
 
         // VIC color [3:0]
         out_drive[PAD_VIC_COL0 +: 4] = vic_color;
