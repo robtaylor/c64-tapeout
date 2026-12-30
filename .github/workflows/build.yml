@@ -1,0 +1,73 @@
+name: Build check
+
+# Checks that the pinned toolchain installs and that the design gets through
+# GHDL, Yosys, the RTL simulations and LibreLane synthesis. No place and route.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      COCOTB_PYTHON: python3
+    defaults:
+      run:
+        # Every step runs in the nix dev shell; the first one downloads it.
+        shell: nix develop --accept-flake-config --command bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Install toolchain
+        run: "true"
+
+      - name: Tool versions
+        run: |
+          ghdl --version
+          yosys --version
+          verilator --version
+          librelane --version
+          openroad -version
+          klayout -v
+
+      - name: VHDL to Verilog (GHDL)
+        run: make build/c64_system_synth.v
+
+      - name: Generic synthesis (Yosys)
+        run: make synth-test
+
+      - name: QSPI controller simulation
+        run: make sim-qspi
+
+      - name: chip_core boot simulation
+        run: make sim-smoke
+
+      - name: Fetch PDK
+        run: make clone-pdk
+
+      - name: LibreLane lint and synthesis
+        run: make librelane-synth
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: |
+            build/*.log
+            build/*.txt
+            librelane/runs/**/*.log
+          if-no-files-found: ignore

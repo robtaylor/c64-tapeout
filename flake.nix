@@ -49,11 +49,9 @@
               gnugrep
               gawk
 
-              # VHDL synthesis (ADR 0002) is run OUTSIDE the nix shell via the
-              # Homebrew GHDL — the Nix `ghdl-mcode` package fails to evaluate
-              # on aarch64-darwin (only x86_64 backends are available). The
-              # `synth-test` Makefile target produces build/c64_system_synth.v
-              # which LibreLane consumes via VERILOG_FILES.
+              # VHDL synthesis (ADR 0002). ghdl-bin is the upstream binary
+              # release; the source-built `ghdl` doesn't support aarch64-darwin.
+              ghdl-bin
 
               # Simulation
               iverilog
