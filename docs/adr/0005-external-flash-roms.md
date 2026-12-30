@@ -155,10 +155,12 @@ never rises there: its last rise is two cycles earlier. That false check failed 
 0.09 ns once the path got short, so the constraint now uses the right edge, with
 31 ns to spare.
 
-**What still fails in the slow corner.** Mostly paths from `rst_n_PAD` straight to flop
-resets, by up to 5.8 ns (2.9 ns before; placement moved). The reset has no synchronizer,
-so its release isn't timed to the clock at any corner. A few flop-to-flop paths also
-miss, by up to 1.8 ns (2.5 ns before). So setup sign-off stays at the typical corners.
+**What still fails in the slow corner.** Laid out again on 2026-12-30, with GHDL from
+the nix shell and the reset synchronizer ([ADR 0001](0001-system-scope-and-clock.md)),
+the chip selects still have 4.1 ns to spare. In `max_ss_125C_4v50`, 22 flop-to-flop paths
+miss by up to 2.8 ns, and 5 flops leave reset up to 1.0 ns late. Those 5 reset paths go
+through delay cells (`dlyd_1`, about 4.4 ns each) that the tool used as fanout buffers.
+So setup sign-off stays at the typical corners, where the worst slack is 5.4 ns.
 
 ## References
 

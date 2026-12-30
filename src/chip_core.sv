@@ -141,14 +141,29 @@ module chip_core #(
     wire        cpu_rw_dbg;
 
     // -----------------------------------------------------------------
+    // Reset synchronizer: `rst_n` comes straight from the pad. The core goes into
+    // reset with it, with or without a clock, but comes out on a `clk` edge, so
+    // that every flop leaves reset on the same cycle (ADR 0001, 2026-12-30
+    // amendment). Everything below uses rst_core_n, never rst_n.
+    // -----------------------------------------------------------------
+    (* keep *) reg rst_meta_n;
+    (* keep *) reg rst_core_n;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            {rst_core_n, rst_meta_n} <= 2'b00;
+        else
+            {rst_core_n, rst_meta_n} <= {rst_meta_n, 1'b1};
+    end
+
+    // -----------------------------------------------------------------
     // Clock divider: `clk` is the 64 MHz pad clock; clk32 = clk/2 is the
     // 32 MHz C64 system clock (ADR 0001, 2026-07-06 amendment). The raw
     // 64 MHz `clk` will drive the QSPI PSRAM controller; clk32 drives the
     // C64 core, CIA, ROMs, and housekeeping counters.
     // -----------------------------------------------------------------
     reg clk32_div;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)
+    always @(posedge clk or negedge rst_core_n) begin
+        if (!rst_core_n)
             clk32_div <= 1'b0;
         else
             clk32_div <= ~clk32_div;
@@ -164,7 +179,7 @@ module chip_core #(
         // Boot gating (ADR 0005): hold the C64 core in reset until BOTH QPI
         // inits (PSRAM 0x35 + flash 0x38) complete, so the first reset-vector
         // fetch ($FFFC/$FFFD -> KERNAL -> flash) returns valid data.
-        .reset_n     (rst_n & qspi_init_done),
+        .reset_n     (rst_core_n & qspi_init_done),
 
         .ramAddr     (ram_addr),
         .ramDin      (ram_din),
@@ -207,8 +222,8 @@ module chip_core #(
     // TOD clock: ~50 Hz for PAL (counted on the 32 MHz core clock)
     reg todclk;
     reg [19:0] tod_counter;
-    always @(posedge clk32 or negedge rst_n) begin
-        if (!rst_n) begin
+    always @(posedge clk32 or negedge rst_core_n) begin
+        if (!rst_core_n) begin
             todclk <= 1'b0;
             tod_counter <= '0;
         end else begin
@@ -275,7 +290,7 @@ module chip_core #(
 
     qspi_psram_ctrl psram_u (
         .clk        (clk),          // 64 MHz -> 32 MHz SCK (CLK_DIV=0)
-        .rst_n      (rst_n),
+        .rst_n      (rst_core_n),
         .ramAddr    (psram_addr),   // CPU address (early trigger)
         .ramDin     (ram_dout),     // CPU write data -> memory
         .ramCE      (psram_ce & ~psram_is_lowpage),
@@ -300,8 +315,8 @@ module chip_core #(
     // Heartbeat counter (1 Hz at 32 MHz → bit 24)
     // -----------------------------------------------------------------
     reg [24:0] heartbeat_ctr;
-    always @(posedge clk32 or negedge rst_n) begin
-        if (!rst_n)
+    always @(posedge clk32 or negedge rst_core_n) begin
+        if (!rst_core_n)
             heartbeat_ctr <= '0;
         else
             heartbeat_ctr <= heartbeat_ctr + 1'b1;
