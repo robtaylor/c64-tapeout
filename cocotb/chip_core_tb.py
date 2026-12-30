@@ -331,6 +331,7 @@ def parse_filelist(path: Path) -> list[str]:
 
 def chip_core_runner() -> None:
     from cocotb_tools.runner import get_runner
+    from runner_checks import exit_on_failure
 
     project_root = Path(__file__).resolve().parent.parent
     build_dir    = project_root / "cocotb" / "sim_build"
@@ -383,12 +384,13 @@ def chip_core_runner() -> None:
         always        = True,
         waves         = True,
     )
-    runner.test(
+    results = runner.test(
         hdl_toplevel = "chip_core",
         test_module  = "chip_core_tb",
         build_dir    = str(build_dir),
         waves        = True,
     )
+    exit_on_failure(results)
 
 
 if __name__ == "__main__":
