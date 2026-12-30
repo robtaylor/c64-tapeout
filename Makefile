@@ -25,6 +25,12 @@ export STD_CELL_LIBRARY ?= gf180mcu_fd_sc_mcu9t5v0
 
 SLOT ?= 1x1
 
+# GHDL pre-synthesis output. Defined up here because make expands a rule's
+# prerequisites when it reads the rule, and the librelane targets need this.
+GHDL ?= ghdl
+GHDL_WORK = build/ghdl_work
+GHDL_VERILOG = build/c64_system_synth.v
+
 .DEFAULT_GOAL := help
 
 help: ## Show this help message
@@ -63,6 +69,10 @@ librelane-pdn: $(GHDL_VERILOG) ## Run LibreLane through PnR/STA/IR-drop, skip GD
 	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml $(KLAYOUT_SERIAL_OVERLAY) --save-views-to $(MAKEFILE_DIR)/final --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk $(LIBRELANE_ITER_SKIPS)
 .PHONY: librelane-pdn
 
+librelane-synth: $(GHDL_VERILOG) ## Run LibreLane lint, synthesis and config checks only (no PnR)
+	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk --to OpenROAD.CheckMacroInstances
+.PHONY: librelane-synth
+
 librelane-openroad: ## Open the last run in OpenROAD
 	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk --last-run --flow OpenInOpenROAD
 .PHONY: librelane-openroad
@@ -74,10 +84,6 @@ librelane-klayout: ## Open the last run in KLayout
 # ----------------------------------------------------------------------------
 # GHDL + Yosys synthesis test (no PDK required)
 # ----------------------------------------------------------------------------
-GHDL ?= /opt/homebrew/bin/ghdl
-GHDL_WORK = build/ghdl_work
-GHDL_VERILOG = build/c64_system_synth.v
-
 $(GHDL_WORK):
 	mkdir -p $@
 
@@ -87,19 +93,24 @@ $(GHDL_VERILOG): $(wildcard rtl/*.vhd rtl/t65/*.vhd) vhdl.f | $(GHDL_WORK)
 		echo "GHDL-a: $$f"; \
 		$(GHDL) -a --std=08 -fsynopsys --workdir=$(GHDL_WORK) "$$f" || exit 1; \
 	done < vhdl.f
-	$(GHDL) --synth --std=08 -fsynopsys --workdir=$(GHDL_WORK) --out=verilog c64_system 2>build/ghdl_warnings.txt > $@.tmp
+	$(GHDL) --synth --std=08 -fsynopsys --workdir=$(GHDL_WORK) --out=verilog c64_system 2>build/ghdl_warnings.txt > $@.tmp || { cat build/ghdl_warnings.txt >&2; exit 1; }
 	# Rename SystemVerilog reserved words emitted as identifiers by GHDL.
 	# T65 uses `break` as a VHDL signal name; Icarus rejects it (Yosys is fine).
-	perl -pe 's/\bbreak\b/break_sig/g' $@.tmp > $@
+	# The `do` ports are escaped as `\do ` by newer GHDL, but not by 5.1.1.
+	perl -pe 's/\bbreak\b/break_sig/g; s/(?<!\\)\bdo\b/\\do /g' $@.tmp > $@
 	rm -f $@.tmp
 	@echo "GHDL synth: $$(wc -l < $@) lines of Verilog"
 
+# Python that runs the cocotb benches. In the nix dev shell, which has its own
+# cocotb, use COCOTB_PYTHON=python3.
+COCOTB_PYTHON ?= uv run --with "cocotb>=2.0" python
+
 sim-smoke: $(GHDL_VERILOG) ## Run cocotb smoke test on chip_core (Verilator)
-	cd cocotb && SIM=verilator uv run --with "cocotb>=2.0" python chip_core_tb.py
+	cd cocotb && SIM=verilator $(COCOTB_PYTHON) chip_core_tb.py
 .PHONY: sim-smoke
 
 sim-qspi: ## Run cocotb test on the standalone qspi_psram_ctrl (Verilator)
-	cd cocotb && SIM=verilator uv run --with "cocotb>=2.0" python qspi_psram_tb.py
+	cd cocotb && SIM=verilator $(COCOTB_PYTHON) qspi_psram_tb.py
 .PHONY: sim-qspi
 
 synth-test: $(GHDL_VERILOG) ## Synthesize design with Yosys (no PDK, generic cells)
@@ -116,7 +127,7 @@ synth-test: $(GHDL_VERILOG) ## Synthesize design with Yosys (no PDK, generic cel
 		hierarchy -top chip_core -chparam NUM_INPUT_PADS 12 -chparam NUM_BIDIR_PADS 40 -chparam NUM_ANALOG_PADS 2; \
 		synth -top chip_core -flatten; \
 		stat; \
-	" 2>&1 | tee build/synth_test.log | tail -30
+	" > build/synth_test.log 2>&1; rc=$$?; tail -30 build/synth_test.log; exit $$rc
 .PHONY: synth-test
 
 sim: ## Run RTL simulation with cocotb

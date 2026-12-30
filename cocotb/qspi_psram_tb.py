@@ -435,6 +435,7 @@ async def test_chip_select_timing(dut):
 # --------------------------------------------------------------------- #
 def qspi_runner() -> None:
     from cocotb_tools.runner import get_runner
+    from runner_checks import exit_on_failure
 
     project_root = Path(__file__).resolve().parent.parent
     build_dir = project_root / "cocotb" / "sim_build_qspi"
@@ -472,12 +473,13 @@ def qspi_runner() -> None:
         always=True,
         waves=True,
     )
-    runner.test(
+    results = runner.test(
         hdl_toplevel="qspi_psram_ctrl",
         test_module="qspi_psram_tb",
         build_dir=str(build_dir),
         waves=True,
     )
+    exit_on_failure(results)
 
 
 if __name__ == "__main__":
