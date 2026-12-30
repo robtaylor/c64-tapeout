@@ -1,6 +1,6 @@
 # Vendored PULP `axi_spi_master` SPI engine
 
-These files are a **partial, verbatim** vendoring of the generic SPI master
+These files are a **partial** vendoring of the generic SPI master
 engine from the PULP platform, used as the serial-shift core underneath our
 `rtl/qspi_psram_ctrl.sv` QSPI PSRAM controller (see
 [ADR 0004](../../docs/adr/0004-external-qspi-psram.md) and
@@ -34,6 +34,13 @@ FIFOs are unnecessary.
 
 ## Local modifications
 
-None. The four `.sv` files are byte-for-byte copies of the upstream commit.
-All adaptation (QPI command sequencing, `sio_oe` derivation, SRAM-style bus
+Two, both in `spi_master_controller.sv` and marked `LOCAL MODIFICATION` there.
+The other three files are byte-for-byte copies of the upstream commit.
+
+- The clock enable rises one `clk` later, so that the first command nibble has
+  setup time before the first SCK edge.
+- Each chip select comes from a flop, because the logic that drove it glitches
+  ([ADR 0005](../../docs/adr/0005-external-flash-roms.md), 2026-12-30 amendment).
+
+All other adaptation (QPI command sequencing, `sio_oe` derivation, SRAM-style bus
 handshake) lives in `rtl/qspi_psram_ctrl.sv`, outside this directory.

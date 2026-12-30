@@ -31,7 +31,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, SimTimeoutError, Timer, with_timeout
+from cocotb.triggers import FallingEdge, RisingEdge, SimTimeoutError, Timer, with_timeout
 from cocotb.utils import get_sim_time
 
 from qspi_flash_model import QspiFlashModel
@@ -337,6 +337,97 @@ async def test_ram_and_rom_serialize(dut):
     assert psram.reads and psram.reads[-1][0] == 0x0400, "PSRAM read did not occur"
     assert flash.reads and flash.reads[-1][0] == 0x01_8000, "flash read did not occur"
     dut._log.info("concurrent RAM+ROM requests serialised correctly (RAM first)")
+
+
+async def _watch_selects(dut, log: list[dict]) -> None:
+    """Log one entry per transaction, with times in controller clocks.
+
+    ``pulses`` is the number of SCK rises while selected, ``setup`` the time from
+    select to the first of them, ``hold`` the time from the last SCK fall to
+    deselect, and ``high`` the time since the same device was last selected.
+    """
+
+    def clocks(since_ps: int) -> int:
+        return round((get_sim_time(unit="ps") - since_ps) / CLK_PERIOD_PS)
+
+    selects = {"psram": dut.cs_n, "flash": dut.cs_flash_n}
+    now = None
+    sck = 0
+    fall = 0
+    released: dict[str, float] = {}
+    while True:
+        # Sample mid-cycle, once everything launched by the clock edge is stable.
+        await FallingEdge(dut.clk)
+        low = [name for name, cs in selects.items() if int(cs.value) == 0]
+        assert len(low) <= 1, "both devices selected at once"
+        last_sck, sck = sck, int(dut.sck.value)
+        time = get_sim_time(unit="ps")
+        if last_sck and not sck:
+            fall = time
+        if low and now is None:
+            assert sck == 0, "SCK is high at select"
+            now = {"device": low[0], "start": time, "pulses": 0, "setup": None}
+            last = released.get(low[0])
+            now["high"] = None if last is None else clocks(last)
+        elif low:
+            assert low[0] == now["device"], "select moved between devices"
+            if sck and not last_sck:
+                now["pulses"] += 1
+                if now["setup"] is None:
+                    now["setup"] = clocks(now["start"])
+        elif now is not None:
+            assert sck == 0, "SCK is high at deselect"
+            now["hold"] = clocks(fall)
+            log.append(now)
+            released[now["device"]], now = time, None
+        else:
+            assert sck == 0, "SCK runs with no device selected"
+
+
+@cocotb.test()
+async def test_chip_select_timing(dut):
+    """Each select brackets exactly its own SCK pulses, with a clock to spare at
+    both ends, and stays high for the PSRAM's 18 ns (tCPH) between accesses."""
+    log: list[dict] = []
+    cocotb.start_soon(_watch_selects(dut, log))
+    await _bringup(dut)
+    # Requests as close together as the controller allows, on both devices.
+    await _bus_write(dut, 0x1000, 0x5A)
+    await _bus_read(dut, 0x1000)
+    for _ in range(2):
+        await RisingEdge(dut.clk)
+        dut.ramCE.value = 1
+        dut.romCE.value = 1
+        await RisingEdge(dut.clk)
+        dut.ramCE.value = 0
+        dut.romCE.value = 0
+        await _wait_rom_ready(dut)
+    for _ in range(8):
+        await RisingEdge(dut.clk)
+
+    # Enter-QPI is 8 bits on one lane. A write is 8 + 24 + 8 bits on four, and a
+    # read adds the dummy cycles.
+    write, read = 10, 10 + QRD_DUMMY_CYCLES
+    expected = [
+        ("psram", 8),
+        ("flash", 8),
+        ("psram", write),
+        ("psram", read),
+        ("psram", read),
+        ("flash", read),
+        ("psram", read),
+        ("flash", read),
+    ]
+    assert [(t["device"], t["pulses"]) for t in log] == expected
+    for t in log:
+        dut._log.info(
+            f"{t['device']}: {t['pulses']} pulses, setup {t['setup']}, "
+            f"hold {t['hold']}, high before {t['high']} clocks"
+        )
+    for t in log:
+        assert t["setup"] >= 1, f"no time from select to SCK: {t}"
+        assert t["hold"] >= 1, f"no time from SCK to deselect: {t}"
+        assert t["high"] is None or t["high"] * CLK_PERIOD_PS >= 18_000, f"tCPH: {t}"
 
 
 # --------------------------------------------------------------------- #

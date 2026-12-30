@@ -113,6 +113,36 @@ slower, so 5 V-corner STA is optimistic) **re-scopes this CS budget**. Tracked i
 [ADR 0006](0006-qspi-io-voltage-domain.md); the ss-corner acceptance above is
 provisional on that outcome.
 
+## Amendment (2026-12-30) — the chip selects are registered
+
+Each chip select now comes from a flop in `spi_master_controller.sv`. This
+replaces the 2026-07-09 finding that registering them corrupts the protocol.
+
+**Why it works now.** In July the select led the first SCK rise by one `clk_PAD`
+cycle, and the flop used all of it. The fix of 2026-07-16 (`dde3762`) delayed the
+first SCK rise by a cycle, so there are two. The same change on the RTL from
+before that fix still fails `make sim-qspi`, 0/6. On today's RTL it passes.
+
+**Why do it.** The decode glitches. Replaying a recorded boot on the routed
+layout showed both selects pulsing inside the chip on every flash and PSRAM
+access, at all nine corners. Only the output pad's slowness kept most of those
+pulses off the pins, with little margin, and one during start-up could get out
+([Jacquard spike](https://github.com/gpu-eda/Jacquard/blob/main/docs/architecture/decisions/spikes/chip-select-glitches.md)).
+
+| In `clk_PAD` cycles of 15.6 ns | Before | After |
+|---|---|---|
+| Select to first SCK rise | 2 | 1 |
+| Last SCK fall to deselect | 0 | 1 |
+| Clocks for a read / write | 34 / 22 | 34 / 22 |
+
+`test_chip_select_timing` in `cocotb/qspi_psram_tb.py` checks both ends of every
+transaction, the number of SCK pulses, and the time between accesses.
+
+**Slow corner.** The single-cycle model in `librelane/chip_top.sdc` stays right:
+the select still has one cycle, less tCSP, to reach the pad. It now starts at a
+flop instead of about 9 gates later, which should close the slow-corner miss
+above. That needs a new layout to confirm, so the accepted risk stands until then.
+
 ## References
 
 - [ADR 0003 — Memory architecture (synthesized ROMs, now superseded here)](0003-memory-architecture.md)
