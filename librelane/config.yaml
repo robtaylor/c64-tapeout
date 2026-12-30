@@ -104,13 +104,10 @@ GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
 PL_RESIZER_SETUP_SLACK_MARGIN: 0.1
 GRT_RESIZER_SETUP_SLACK_MARGIN: 0.1
 
-# Sign-off setup corners = typical (tt) only. The QSPI CS comb-decode -> pad
-# path misses setup by ~2.5ns in the slow-slow corner (ss_125C_4v50) ONLY: CS
-# cannot beat the first 32MHz SCK edge (one clk_PAD cycle after launch) when
-# 125C + 4.5V + slow silicon coincide. ALL setup violations are ss-only; tt/ff
-# are clean. Accepted + documented risk — ADR 0005 (WS-P2-10 timing) + docs/
-# plans/rom-flash-integration.md, and coupled to the 3.3V-vs-5V IO decision in
-# docs/spikes/qspi-io-voltage.md + ADR 0006 which re-scopes this budget.
+# Sign-off setup corners = typical (tt) only. In the slow corner (ss_125C_4v50),
+# paths from rst_n_PAD straight to flop resets miss, and so do a few reg-reg paths.
+# The QSPI chip selects, the original reason for this, now pass at every corner
+# (ADR 0005, 2026-12-30 amendment).
 # HOLD is unaffected by this (HoldViolations forces all-corner checking) and
 # must stay clean everywhere.
 TIMING_VIOLATION_CORNERS:

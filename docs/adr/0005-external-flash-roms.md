@@ -138,10 +138,27 @@ pulses off the pins, with little margin, and one during start-up could get out
 `test_chip_select_timing` in `cocotb/qspi_psram_tb.py` checks both ends of every
 transaction, the number of SCK pulses, and the time between accesses.
 
-**Slow corner.** The single-cycle model in `librelane/chip_top.sdc` stays right:
-the select still has one cycle, less tCSP, to reach the pad. It now starts at a
-flop instead of about 9 gates later, which should close the slow-corner miss
-above. That needs a new layout to confirm, so the accepted risk stands until then.
+**Slow corner.** The select now starts at a flop instead of about 9 gates later, so
+the accepted risk above is gone. RTL from before and after the change was laid out
+on 2026-12-30 with the same tools (LibreLane 3.0.0, `make librelane-pdn`):
+
+| Worst slack after routing | Before | After |
+|---|---|---|
+| PSRAM select, setup | -0.60 ns | +4.43 ns |
+| Flash select, setup | -1.28 ns | +4.32 ns |
+
+In the new layout, only buffers sit between each flop and its pad, so there is no
+logic left to glitch.
+
+**Hold.** `chip_top.sdc` checked tCHD against the edge that launches the select. SCK
+never rises there: its last rise is two cycles earlier. That false check failed by
+0.09 ns once the path got short, so the constraint now uses the right edge, with
+31 ns to spare.
+
+**What still fails in the slow corner.** Mostly paths from `rst_n_PAD` straight to flop
+resets, by up to 5.8 ns (2.9 ns before; placement moved). The reset has no synchronizer,
+so its release isn't timed to the clock at any corner. A few flop-to-flop paths also
+miss, by up to 1.8 ns (2.5 ns before). So setup sign-off stays at the typical corners.
 
 ## References
 

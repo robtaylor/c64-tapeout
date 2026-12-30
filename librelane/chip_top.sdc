@@ -89,11 +89,10 @@ set_input_delay -max $input_delay_value -clock $clocks $clk_core_inout_ports
 # CS (bidir[33]=PSRAM, bidir[39]=flash) and SIO[3:0] (bidir[35..38]) are captured
 # by the external PSRAM on the SCK we emit (bidir[34]). SCK = clk_PAD / 2 (engine
 # CLK_DIV=0 -> 32 MHz) and its rising edges COINCIDE with clk_PAD edges, so the
-# device sampling edge is exactly one clk_PAD cycle after the launch edge — the
-# controller FSM asserts CS and enables SCK in the SAME cycle, and the clkgen's
-# first SCK rise lands on the next clk_PAD edge (verified in
-# spi_master_controller.sv IDLE + spi_master_clkgen.sv). So the honest model is a
-# single-cycle clk_PAD path with the device's real setup as output_delay:
+# device sampling edge is exactly one clk_PAD cycle after the launch edge. For CS,
+# that is the first SCK rise after the select (test_chip_select_timing in
+# cocotb/qspi_psram_tb.py checks it). So the honest model is a single-cycle
+# clk_PAD path with the device's real setup as output_delay:
 #   tCSP (CS setup to CLK)  = 2.5 ns   tCHD (CS hold from CLK) = 3.0 ns
 #   tSP  (data setup)       = 2.0 ns   tHD  (data hold)        = 2.0 ns
 # This replaces the stock 20% (3.125 ns) blanket for these pads with the accurate
@@ -102,20 +101,10 @@ set_input_delay -max $input_delay_value -clock $clocks $clk_core_inout_ports
 # of false launch/capture skew and bogus hold violations (RUN_2026-07-09_01-18-14,
 # hold WNS -2.7 ns). Against clk_PAD (matched launch=capture) hold is clean.
 #
-# Since 2026-12-30 the CS pads are driven by flops, one cycle before the first SCK
-# rise, so the single-cycle model still holds. The figures below are from before
-# that change, and need a new layout to update (ADR 0005, 2026-12-30 amendment).
-#
-# KNOWN RISK (accepted): even with the accurate deadline (~15.6 - 2.5 = 13.1 ns),
-# the combinational CS decode -> pad measures ~15.6 ns in the SLOW corner
-# (ss_125C_4v50), so CS setup misses by ~2.5 ns THERE ONLY (nom/tt/ff pass). CS
-# must beat the first 32 MHz SCK edge and, in the slow-slow + 125C + 4.5V corner,
-# just cannot. Sign-off is taken at nom/tt; the SS-corner CS marginality is
-# documented in docs/adr/0005 (WS-P2-10 timing) and docs/plans/rom-flash-
-# integration.md, with candidate fixes (16 MHz SCK / registered csreg / CS
-# pipeline). This also couples to the IO voltage decision (APS1604M is 3.0-3.6 V,
-# GF180 IO corners are 4.5-5.5 V) tracked in docs/spikes/qspi-io-voltage.md +
-# docs/adr/0006, which re-scopes this budget.
+# The CS pads are driven by flops (ADR 0005, 2026-12-30 amendment) and meet setup at
+# every corner, by 4.3 ns at worst (max_ss_125C_4v50). The IO voltage decision
+# (APS1604M is 3.0-3.6 V, GF180 IO corners are 4.5-5.5 V) could change that budget:
+# see docs/spikes/qspi-io-voltage.md and docs/adr/0006.
 set qspi_cs_ports  [get_ports {bidir_PAD[33] bidir_PAD[39]}]
 set qspi_sio_ports [get_ports {bidir_PAD[35] bidir_PAD[36] bidir_PAD[37] \
                                bidir_PAD[38]}]
@@ -135,6 +124,10 @@ set_output_delay $output_delay_value -clock $clocks [get_ports $clk_core_out_por
 # QSPI CS + SIO: real APS1604M setup (-max) / hold (-min = -hold) to clk_PAD.
 set_output_delay -clock $clocks -max  2.5 $qspi_cs_ports
 set_output_delay -clock $clocks -min -3.0 $qspi_cs_ports
+# CS never changes on an SCK rise: the last one is two clk_PAD cycles before a
+# deselect, and further before a select (test_chip_select_timing). So check tCHD
+# against that edge, not against the edge that launches CS.
+set_multicycle_path -hold 2 -to $qspi_cs_ports
 set_output_delay -clock $clocks -max  2.0 $qspi_sio_ports
 set_output_delay -clock $clocks -min -2.0 $qspi_sio_ports
 
