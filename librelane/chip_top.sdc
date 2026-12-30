@@ -102,6 +102,10 @@ set_input_delay -max $input_delay_value -clock $clocks $clk_core_inout_ports
 # of false launch/capture skew and bogus hold violations (RUN_2026-07-09_01-18-14,
 # hold WNS -2.7 ns). Against clk_PAD (matched launch=capture) hold is clean.
 #
+# Since 2026-12-30 the CS pads are driven by flops, one cycle before the first SCK
+# rise, so the single-cycle model still holds. The figures below are from before
+# that change, and need a new layout to update (ADR 0005, 2026-12-30 amendment).
+#
 # KNOWN RISK (accepted): even with the accurate deadline (~15.6 - 2.5 = 13.1 ns),
 # the combinational CS decode -> pad measures ~15.6 ns in the SLOW corner
 # (ss_125C_4v50), so CS setup misses by ~2.5 ns THERE ONLY (nom/tt/ff pass). CS

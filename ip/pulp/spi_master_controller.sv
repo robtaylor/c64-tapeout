@@ -576,9 +576,19 @@ module spi_master_controller
     end
   end
 
-  assign spi_csn0 = ~spi_csreg[0] | spi_cs;
-  assign spi_csn1 = ~spi_csreg[1] | spi_cs;
-  assign spi_csn2 = ~spi_csreg[2] | spi_cs;
-  assign spi_csn3 = ~spi_csreg[3] | spi_cs;
+  // LOCAL MODIFICATION (not upstream PULP). Drive each chip select from a flop.
+  //
+  // Upstream decodes them from `state` and `spi_csreg`, and that logic glitches:
+  // in the routed layout, both selects pulse inside the chip on every access.
+  // Only the slowness of the output pad kept most of the pulses off the pins.
+  //
+  // Both edges move one clk later, and no transaction takes longer. At
+  // CLK_DIV=0, select to the first SCK rise goes from two clks to one, and the
+  // last SCK fall to deselect from none to one.
+  always_ff @(posedge clk, negedge rstn)
+  begin
+    if (rstn == 1'b0) {spi_csn3, spi_csn2, spi_csn1, spi_csn0} <= 4'b1111;
+    else              {spi_csn3, spi_csn2, spi_csn1, spi_csn0} <= ~spi_csreg | {4{spi_cs}};
+  end
 
 endmodule
