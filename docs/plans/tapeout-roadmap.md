@@ -172,7 +172,9 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 ### WS-P2-8 — CI (regression gate)
 
-**Goal:** A GitHub Actions workflow that runs the RTL checks on every push/PR so regressions surface automatically. The repo currently has no `.github/workflows`.
+**Status:** Workflow running since 2026-12-30 (PR #2, `.github/workflows/build.yml`), and it also runs LibreLane synthesis. Requiring it on `main` (task 3) is still to do.
+
+**Goal:** A GitHub Actions workflow that runs the RTL checks on every push/PR so regressions surface automatically.
 
 **Tasks:**
 1. Workflow running, in the nix dev shell for consistency: `make synth-test` (Yosys clean), `make sim-smoke`, `make sim-qspi`. Cache the nix store + `~/.cache` to keep runs fast.
