@@ -130,18 +130,16 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 **Goal:** Run the PnR'd netlist through Jacquard with SDF back-annotation, verify timing closes at 32 MHz and the C64 system functionality survives gate-level delays.
 
-**Update (2026-07-01): Jacquard is released — do NOT vendor it.** Use the released Jacquard (installed tool) rather than the `deps/jacquard` submodule + build-from-source. Consequences for the Makefile:
-- Retire the `vendor:` target (`ln -sfn deps/jacquard/vendor vendor`, `Makefile:177-178`) and the `jacquard-build` / `jacquard-opensta` submodule targets — obsolete once Jacquard is a released tool.
-- `jacquard-cosim` (`Makefile:180`) no longer depends on the `vendor` symlink; re-point it at the released binary's invocation.
-- The `.gitignore` `vendor` entry becomes dead once the symlink target is gone — remove it in this cleanup.
-- (This is also why the WS-P2-1 PULP IP lives in `ip/pulp/`, not `vendor/` — no collision, and `vendor/` is going away.)
+**Update (2026-12-31): the tests run on Jacquard's CPU backend.** The 2026-07-01 decision was to use the released Jacquard rather than a `deps/jacquard` submodule. That still holds, but `cosim --backend cpu` is only on Jacquard's `main` so far. Until a release has it, `make jacquard-build` clones and builds `main` in `deps/jacquard`. After that, point `JACQUARD_BIN` at the released binary and drop the target.
+- `make jacquard-test` runs the bring-up ROM and checks the video frames. It fails on the July layout, which has the QSPI first-nibble bug that `dde3762` fixed, and passes on the layout of #4. `make jacquard-test-synth` does the same on a fresh synthesis.
+- The CPU backend has no timing support yet, so the SDF part of this workstream needs `JACQUARD_BACKEND=gpu` and `--timing-ir`.
 
 **Cosim model — DECISION (2026-07-01, Track A): built-in GPU `qspi_ram` peripheral.** The C64's main RAM is accessed nearly every cycle, so a CPU-side cosim model runs at Jacquard's `batch=1` almost continuously (~2.5 s/frame Metal, 8–13 s/frame CUDA/HIP — GPU speedup erased). The performant path is a **GPU-side** peripheral generalizing Jacquard's existing flash `FlashState` (already `data_width=1|4`, 4-lane, 24-bit addr, mode+dummy, SPI-mode-0 phase — matches our controller), adding enter-QPI (0x35), quad-write (0x38) into a writable store, and RAM init, behind a small `GpuBidirPeripheral` sub-trait (down-payment on Jacquard ADR 0017 Tier-2). Rob (Jacquard author) will land this in gpu-eda/jacquard; the general user-provided CPU `PeripheralModel` interface is a **fast-follow (Track B)**, off this repo's critical path. Full analysis: [`docs/spikes/jacquard-cosim-models.md`](../spikes/jacquard-cosim-models.md). Est. ~1.5–3 wk for Track A.
 
 **Tasks:**
-1. Confirm how released Jacquard is obtained/invoked (binary on PATH? nix? cargo/pip?) — **open, owner: Rob** — and record the exact invocation.
+1. Switch from the `deps/jacquard` clone to a released Jacquard once one has `cosim --backend cpu`.
 2. Run post-PnR sim with the cocotb harness re-pointed at the gate-level netlist + SDF, driving the released Jacquard.
-3. Remove the obsolete vendored-Jacquard Makefile/gitignore machinery (see update above).
+3. Then remove `make jacquard-build`. The submodule entry and the `vendor` symlink are already gone.
 
 **Deliverables:**
 - `make jacquard-cosim` target (released-Jacquard based) that runs the smoke test against the PnR netlist

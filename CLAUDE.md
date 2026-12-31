@@ -36,8 +36,11 @@ make sim               # cocotb RTL simulation
 make librelane-synth   # LibreLane lint + synthesis only (what CI runs)
 make librelane-pdn     # Fast PnR iteration (skip DRC/LVS)
 make librelane         # Full signoff flow
-make jacquard-ir       # Jacquard timing IR (stage 1)
-make jacquard-cosim    # Jacquard GPU cosim (stage 2)
+make jacquard-build    # Build Jacquard's latest main in deps/jacquard
+make jacquard-cosim    # Jacquard cosim of the layout in final/, CPU backend
+make jacquard-test     # Bring-up ROM on that layout, checking the video frames
+make jacquard-test-synth # The same on a fresh synthesis of the RTL
+make jacquard-ir       # Jacquard timing IR; needs jacquard-opensta, not used by cosim yet
 ```
 
 ## RTL source

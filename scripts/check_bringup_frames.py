@@ -1,46 +1,41 @@
 #!/usr/bin/env python3
-"""Capture and check video-tap frames from the bring-up ROM cosim run.
+"""Run the bring-up ROM in Jacquard cosim and check the video frames it draws.
 
-Reads the Jacquard ``signal_streams`` video tap (UNIX socket, or a raw dump of
-it), assembles frames on vsync, writes each complete frame as a PNG and checks
-the steady-state frames against ``cocotb/fixtures/c64_bringup_expected.json``
-(written by ``scripts/build_bringup_rom.py``). Stdlib only.
+Cosim itself passes whatever the chip draws. This derives a config from the
+cosim config, with the bring-up ROM (``scripts/build_bringup_rom.py``) as the
+flash image, and starts the given cosim command on it. It then checks each frame
+from the config's raster sink against ``cocotb/fixtures/c64_bringup_expected.json``.
+Every frame has to match. Stdlib only.
 
-Tap wire format (Jacquard ``src/sim/cosim/signal_stream.rs``; the live viewer is
-Jacquard's ``docs/architecture/decisions/spikes/video-streaming-tap/
-c64_video_renderer.py``): repeated ``[u64 first_tick LE][u32 n LE][n sample
-bytes]``, each sample packing the configured signals LSB-first in config order.
-The bit-to-pad map is read from the ``video`` stream's ``signals`` list in the
-cosim config, so reordering the config needs no change here. chip_core.sv
-drives ``bidir[1+i]`` with ``colorIndex[i]``, ``bidir[5]`` with hsync and
-``bidir[6]`` with vsync.
+Normally run through ``make jacquard-test``:
 
-    # live: drain the socket while cosim runs, then analyse
-    python3 scripts/check_bringup_frames.py --socket /tmp/c64-video.sock \\
-        --raw /tmp/claude/c64-bringup/tap.raw --png-dir /tmp/claude/c64-bringup
-    # offline: analyse a saved dump
-    python3 scripts/check_bringup_frames.py --raw tap.raw --png-dir out/
+    python3 scripts/check_bringup_frames.py --out-dir build/jacquard/bringup -- \\
+        jacquard cosim NETLIST --backend cpu --max-clock-edges 8000000 ...
+
+``--out-dir`` receives config.json, cosim.log and a PNG of each frame. The frame
+format is in Jacquard's ``docs/raster-sinks.md``.
 """
 
 from __future__ import annotations
 
 import argparse
-import bisect
-import itertools
 import json
-import re
 import socket
 import struct
+import subprocess
 import sys
 import time
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = ROOT / "cocotb" / "fixtures" / "c64_bringup_expected.json"
 CONFIG = ROOT / "cocotb" / "sim_config.json"
-HEADER = struct.Struct("<QI")
-PAD_COLOUR0, PAD_HSYNC, PAD_VSYNC = 1, 5, 6     # chip_core.sv pad assignment
+BRINGUP_ROM = ROOT / "cocotb" / "fixtures" / "c64_bringup_rom.bin"
+# magic, frame, end edge, width, height, bits per pixel, dropped, crc32, bytes
+HEADER = struct.Struct("<4sIQ6I")
 MIN_LINE_SAMPLES = 400      # a PAL line is 504 pixels (63 cycles x 8)
 
 # C64 palette (Pepto), indexed by colorIndex; same table as the Jacquard renderer.
@@ -52,91 +47,48 @@ PALETTE = [
 ]
 
 
-def drain_socket(path: str, raw: Path, idle_s: float) -> None:
-    """Copy the tap stream to ``raw`` until cosim goes away for ``idle_s``."""
-    last = time.time()
-    connected = False
-    with raw.open("wb") as f:
-        while True:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                try:
-                    s.connect(path)
-                except (FileNotFoundError, ConnectionRefusedError):
-                    if connected and time.time() - last > idle_s:
-                        return
-                    time.sleep(0.2)
-                    continue
-                connected = True
-                print(f"connected to {path}", file=sys.stderr)
-                while chunk := s.recv(1 << 20):
-                    f.write(chunk)
-            f.flush()
-            last = time.time()
-            print("tap disconnected", file=sys.stderr)
-
-
-def read_samples(raw: Path) -> tuple[bytes, list[tuple[int, int]]]:
-    """Return the sample bytes and one ``(sample_index, first_tick)`` per batch."""
-    data = raw.read_bytes()
-    out = bytearray()
-    batches: list[tuple[int, int]] = []
-    off = 0
-    while off + HEADER.size <= len(data):
-        tick, n = HEADER.unpack_from(data, off)
-        off += HEADER.size
-        if off + n > len(data):
-            break                       # truncated final batch
-        batches.append((len(out), tick))
-        out += data[off:off + n]
-        off += n
-    return bytes(out), batches
-
-
-def pad_bits(config: Path, stream: str = "video") -> dict[int, int]:
-    """Map pad number -> sample bit, from the stream's ``signals`` order."""
+def bringup_config(config: Path, out: Path, sock: Path) -> None:
+    """Write ``config`` to ``out`` with the bring-up ROM and our socket."""
     cfg = json.loads(config.read_text())
-    sigs = next(s["signals"] for s in cfg["signal_streams"] if s["name"] == stream)
-    pads = []
-    for sig in sigs:
-        m = re.search(r"\[(\d+)\]", sig)
-        assert m, f"cannot find a pad index in signal {sig!r}"
-        pads.append(int(m.group(1)))
-    return {pad: bit for bit, pad in enumerate(pads)}
+    [rom] = [m for m in cfg["qspi_memory"] if m["name"] == "rom"]
+    rom["firmware"] = str(BRINGUP_ROM)
+    [sink] = cfg["raster_sinks"]
+    sink["socket"] = str(sock)
+    out.write_text(json.dumps(cfg, indent=2))
 
 
-def colour_lut(bits: dict[int, int]) -> bytes:
-    """256-entry translate table: sample byte -> colorIndex."""
-    return bytes(
-        sum(((b >> bits[PAD_COLOUR0 + i]) & 1) << i for i in range(4))
-        for b in range(256)
-    )
+def read_frames(stream: BinaryIO) -> Iterator[tuple[int, list[bytes]]]:
+    """Yield ``(end_edge, lines)`` until cosim closes the socket."""
+    while len(header := stream.read(HEADER.size)) == HEADER.size:
+        magic, _, edge, width, height, _, dropped, crc, size = HEADER.unpack(header)
+        assert magic == b"JQRF", f"not a raster frame: {magic!r}"
+        pixels = stream.read(size)
+        if len(pixels) < size:
+            return                      # cosim ended partway through a frame
+        assert zlib.crc32(pixels) == crc, f"frame at edge {edge}: bad checksum"
+        assert not dropped, f"frame at edge {edge}: {dropped} pixels outside the sink"
+        yield edge, [pixels[y * width:(y + 1) * width] for y in range(height)]
 
 
-def rising_edges(samples: bytes, bit: int) -> list[int]:
-    """Sample indices where ``bit`` goes 0 -> 1."""
-    level = samples.translate(bytes((b >> bit) & 1 for b in range(256)))
-    return [m.start() + 1 for m in re.finditer(b"\x00\x01", level)]
-
-
-def frames_from(samples: bytes, batches: list[tuple[int, int]], bits: dict[int, int]):
-    """Split the stream into frames (vsync rising) of lines (hsync rising).
-
-    Returns ``[(first_tick_of_batch, [line_bytes, ...]), ...]``, each line
-    holding decoded colorIndex values. Only frames closed by a following vsync
-    are returned; the fragment before the first vsync is dropped.
-    """
-    colours = samples.translate(colour_lut(bits))
-    vs = rising_edges(samples, bits[PAD_VSYNC])
-    hs = rising_edges(samples, bits[PAD_HSYNC])
-    batch_idx = [i for i, _ in batches]
-    frames = []
-    for start, end in itertools.pairwise(vs):
-        inner = hs[bisect.bisect_right(hs, start):bisect.bisect_left(hs, end)]
-        cuts = [start, *inner, end]
-        lines = [colours[a:b] for a, b in itertools.pairwise(cuts)]
-        tick = batches[bisect.bisect_right(batch_idx, start) - 1][1]
-        frames.append((tick, lines))
-    return frames
+def run_cosim(cmd: list[str], sock: Path, log: Path) -> tuple[int, list[tuple[int, list[bytes]]]]:
+    """Run cosim to its end. Return its exit status and the frames it sent."""
+    frames: list[tuple[int, list[bytes]]] = []
+    with log.open("wb") as f, subprocess.Popen(
+            cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT) as proc:
+        try:
+            while proc.poll() is None:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    try:
+                        s.connect(str(sock))
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        time.sleep(0.1)
+                        continue
+                    with s.makefile("rb") as stream:
+                        frames.extend(read_frames(stream))
+        except BaseException:
+            proc.kill()
+            raise
+    return proc.returncode, frames
 
 
 def write_png(path: Path, lines: list[bytes], scale: int = 2) -> None:
@@ -222,42 +174,32 @@ def check_frame(lines: list[bytes], exp: dict, row: bytes) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--raw", type=Path, required=True, help="raw tap dump (read or written)")
-    ap.add_argument("--socket", help="drain this tap socket into --raw first")
-    ap.add_argument("--idle", type=float, default=30.0,
-                    help="seconds without a tap connection before draining stops")
-    ap.add_argument("--png-dir", type=Path, help="write frame_NN.png here")
-    ap.add_argument("--config", type=Path, default=CONFIG,
-                    help="cosim config whose video stream defines the sample bit order")
-    ap.add_argument("--pad-order",
-                    help="override the config: pads carried by sample bits 0..5, e.g. 432156")
+    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--config", type=Path, default=CONFIG, help="cosim config to start from")
     ap.add_argument("--expected", type=Path, default=EXPECTED)
+    ap.add_argument("cosim", nargs="+", help="cosim command, without --config")
     args = ap.parse_args()
 
-    if args.socket:
-        drain_socket(args.socket, args.raw, args.idle)
-    exp = json.loads(args.expected.read_text())
-    if args.pad_order:
-        bits = {int(p): bit for bit, p in enumerate(args.pad_order)}
-    else:
-        bits = pad_bits(args.config)
-    assert all(p in bits for p in range(1, 7)), f"pads 1..6 not all mapped: {bits}"
-    samples, batches = read_samples(args.raw)
-    frames = frames_from(samples, batches, bits)
-    print(f"{len(samples)} samples, {len(frames)} vsync-delimited frames")
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    config, sock, log = out / "config.json", out / "video.sock", out / "cosim.log"
+    bringup_config(args.config, config, sock)
+    status, frames = run_cosim([*args.cosim, "--config", str(config)], sock, log)
+    if status:
+        print("\n".join(log.read_text(errors="replace").splitlines()[-20:]), file=sys.stderr)
+        print(f"cosim failed with status {status}, see {log}", file=sys.stderr)
+        return 1
 
-    if args.png_dir:
-        args.png_dir.mkdir(parents=True, exist_ok=True)
+    exp = json.loads(args.expected.read_text())
     row = display_row(exp)
     n_ok = 0
-    for i, (tick, lines) in enumerate(frames):
+    for i, (edge, lines) in enumerate(frames):
         res = check_frame(lines, exp, row)
         n_ok += res["ok"]
-        print(f"frame {i}: tick {tick} {json.dumps(res)}")
-        if args.png_dir and res["full"]:
-            write_png(args.png_dir / f"frame_{i:02d}.png", lines)
-    print(f"{n_ok} frame(s) match the expected pattern")
-    return 0 if n_ok else 1
+        print(f"frame {i}: edge {edge} {json.dumps(res)}")
+        write_png(out / f"frame_{i:02d}.png", lines)
+    print(f"{n_ok} of {len(frames)} frames match the expected pattern")
+    return 0 if frames and n_ok == len(frames) else 1
 
 
 if __name__ == "__main__":

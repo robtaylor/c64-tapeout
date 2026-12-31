@@ -69,8 +69,11 @@ librelane-pdn: $(GHDL_VERILOG) ## Run LibreLane through PnR/STA/IR-drop, skip GD
 	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml $(KLAYOUT_SERIAL_OVERLAY) --save-views-to $(MAKEFILE_DIR)/final --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk $(LIBRELANE_ITER_SKIPS)
 .PHONY: librelane-pdn
 
+# Kept out of final/, which holds the layout.
+SYNTH_VIEWS := build/synth
+
 librelane-synth: $(GHDL_VERILOG) ## Run LibreLane lint, synthesis and config checks only (no PnR)
-	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk --to OpenROAD.CheckMacroInstances
+	librelane librelane/slots/slot_${SLOT}.yaml librelane/config.yaml --save-views-to $(MAKEFILE_DIR)/$(SYNTH_VIEWS) --pdk ${PDK} --pdk-root ${PDK_ROOT} --manual-pdk --to OpenROAD.CheckMacroInstances
 .PHONY: librelane-synth
 
 librelane-openroad: ## Open the last run in OpenROAD
@@ -146,10 +149,20 @@ sim-view: ## View simulation waveforms in GTKWave
 # Jacquard post-PnR simulation
 # ----------------------------------------------------------------------------
 
+# A plain clone of Jacquard's main (`make jacquard-build`), because no release
+# has `cosim --backend cpu` yet. Set JACQUARD_BIN to use another build.
+JACQUARD_REPO      ?= https://github.com/gpu-eda/Jacquard.git
+# JACQUARD_REV picks another commit.
+JACQUARD_REV       ?= origin/main
 JACQUARD_DIR       := deps/jacquard
 JACQUARD_BIN       ?= $(JACQUARD_DIR)/target/release/jacquard
 OPENSTA_TO_IR_BIN  ?= $(JACQUARD_DIR)/crates/opensta-to-ir/target/release/opensta-to-ir
 OPENSTA_BIN        ?= $(JACQUARD_DIR)/vendor/opensta/build/sta
+
+# cpu needs no GPU and is about 25x faster than Metal on this design. For gpu,
+# also build with JACQUARD_FEATURES=metal (or cuda, hip).
+JACQUARD_BACKEND   ?= cpu
+JACQUARD_FEATURES  ?=
 
 JACQUARD_CORNER    ?= nom_tt_025C_5v00
 LIBERTY_CORNER     := $(subst nom_,,$(JACQUARD_CORNER))
@@ -158,6 +171,7 @@ JACQUARD_OUT       := build/jacquard
 COSIM_CONFIG       ?= cocotb/sim_config.json
 COSIM_MAX_EDGES    ?= 5000000
 COSIM_PERF_JSON    ?= $(JACQUARD_OUT)/cosim_perf.json
+# GPU backend only: the cpu backend ignores it.
 # Split the AIG into pipeline stages at this combinational level so the
 # partitioner can map the design onto GPU blocks. Without it, one register's
 # fan-in cone overflows a block and cosim panics ("A single endpoint still
@@ -165,7 +179,7 @@ COSIM_PERF_JSON    ?= $(JACQUARD_OUT)/cosim_perf.json
 # block around level 40-50); lower it if a future P&R run panics here again.
 COSIM_LEVEL_SPLIT  ?= 40
 
-NETLIST            := final/pnl/chip_top.pnl.v
+NETLIST            ?= final/pnl/chip_top.pnl.v
 SDF                := final/sdf/$(JACQUARD_CORNER)/chip_top__$(JACQUARD_CORNER).sdf
 LIBERTY            := gf180mcu/$(PDK)/libs.ref/gf180mcu_fd_sc_mcu9t5v0/lib/gf180mcu_fd_sc_mcu9t5v0__$(LIBERTY_CORNER).lib
 TIMING_IR          := $(JACQUARD_OUT)/chip_top__$(JACQUARD_CORNER).jtir
@@ -173,15 +187,20 @@ TIMING_IR          := $(JACQUARD_OUT)/chip_top__$(JACQUARD_CORNER).jtir
 $(JACQUARD_OUT):
 	mkdir -p $@
 
-jacquard-build: ## Build Jacquard + opensta-to-ir binaries
-	cd $(JACQUARD_DIR) && git submodule update --init vendor/eda-infra-rs
-	cd $(JACQUARD_DIR) && cargo build --release --features metal --bin jacquard
-	cd $(JACQUARD_DIR)/crates/opensta-to-ir && cargo build --release
+# Only the 9-track cell models are fetched, so this build suits this chip only.
+jacquard-build: ## Fetch Jacquard's latest main and build it (needs Rust)
+	test -d $(JACQUARD_DIR)/.git || git clone $(JACQUARD_REPO) $(JACQUARD_DIR)
+	git -C $(JACQUARD_DIR) fetch origin
+	git -C $(JACQUARD_DIR) checkout --detach $(JACQUARD_REV)
+	git -C $(JACQUARD_DIR) submodule update --init --depth 1 \
+	    vendor/eda-infra-rs vendor/gf180mcu_fd_sc_mcu9t5v0
+	cd $(JACQUARD_DIR) && cargo build --release --features "$(JACQUARD_FEATURES)" --bin jacquard
 .PHONY: jacquard-build
 
-jacquard-opensta: ## Build vendored OpenSTA
+jacquard-opensta: ## Build the timing IR tools: OpenSTA and opensta-to-ir
 	cd $(JACQUARD_DIR) && git submodule update --init vendor/opensta
 	$(JACQUARD_DIR)/scripts/build-opensta.sh
+	cd $(JACQUARD_DIR)/crates/opensta-to-ir && cargo build --release
 .PHONY: jacquard-opensta
 
 $(TIMING_IR): $(OPENSTA_TO_IR_BIN) $(OPENSTA_BIN) $(NETLIST) $(SDF) $(LIBERTY) | $(JACQUARD_OUT)
@@ -193,22 +212,36 @@ $(TIMING_IR): $(OPENSTA_TO_IR_BIN) $(OPENSTA_BIN) $(NETLIST) $(SDF) $(LIBERTY) |
 	    --top chip_top \
 	    --output $@
 
-jacquard-ir: $(TIMING_IR) ## Stage 1: build timing IR (Liberty+SDF+netlist)
+jacquard-ir: $(TIMING_IR) ## Build timing IR (Liberty+SDF+netlist), not used by cosim yet
 .PHONY: jacquard-ir
 
-vendor:
-	ln -sfn deps/jacquard/vendor vendor
-
-jacquard-cosim: $(JACQUARD_BIN) vendor | $(JACQUARD_OUT) ## Stage 2: GPU-replay stimulus through post-PnR netlist
-	$(JACQUARD_BIN) cosim \
-	    --config $(COSIM_CONFIG) \
-	    $(NETLIST) \
+# The part of the cosim command that every run shares.
+JACQUARD_COSIM = $(JACQUARD_BIN) cosim $(NETLIST) \
+	    --backend $(JACQUARD_BACKEND) \
 	    --top-module $(JACQUARD_TOP) \
 	    --cell-library tools/jacquard_cell_lib/sram_shim.v \
+	    --level-split $(COSIM_LEVEL_SPLIT)
+
+jacquard-cosim: | $(JACQUARD_OUT) ## Boot the real ROMs on NETLIST
+	$(JACQUARD_COSIM) \
+	    --config $(COSIM_CONFIG) \
 	    --cosim-perf-json $(COSIM_PERF_JSON) \
-	    --level-split $(COSIM_LEVEL_SPLIT) \
 	    --max-clock-edges $(COSIM_MAX_EDGES)
 .PHONY: jacquard-cosim
+
+# Runs the bring-up ROM and checks its video frames, because cosim itself passes
+# whatever the chip draws. A frame is 2.5M edges; 8M edges gives two whole ones.
+BRINGUP_EDGES      ?= 8000000
+
+jacquard-test: ## Run the bring-up ROM on NETLIST and check its video frames
+	python3 scripts/check_bringup_frames.py --config $(COSIM_CONFIG) \
+	    --out-dir $(JACQUARD_OUT)/bringup -- \
+	    $(JACQUARD_COSIM) --max-clock-edges $(BRINGUP_EDGES)
+.PHONY: jacquard-test
+
+jacquard-test-synth: librelane-synth ## Synthesize the current RTL, then run jacquard-test on it
+	$(MAKE) jacquard-test NETLIST=$(SYNTH_VIEWS)/nl/chip_top.nl.v
+.PHONY: jacquard-test-synth
 
 render-image: ## Render chip layout as PNG
 	mkdir -p img/
