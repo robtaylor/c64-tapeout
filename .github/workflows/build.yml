@@ -1,7 +1,8 @@
 name: Build check
 
 # Checks that the pinned toolchain installs and that the design gets through
-# GHDL, Yosys, the RTL simulations and LibreLane synthesis. No place and route.
+# GHDL, Yosys, the RTL simulations and LibreLane synthesis, and that the
+# synthesized chip draws the right picture. No place and route.
 
 on:
   push:
@@ -61,6 +62,40 @@ jobs:
       - name: LibreLane lint and synthesis
         run: make librelane-synth
 
+      # Follows Jacquard's main, so a new failure here can come from Jacquard.
+      # The step prints the commit; JACQUARD_REV in the Makefile can pin it.
+      - name: Find the Jacquard commit
+        id: jacquard
+        shell: bash
+        run: |
+          rev=$(make -s jacquard-rev)
+          test -n "$rev"
+          echo "rev=$rev" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore Jacquard from cache
+        id: jacquard-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/jacquard/target/release/jacquard
+          key: jacquard-${{ runner.os }}-${{ steps.jacquard.outputs.rev }}-${{ hashFiles('Makefile') }}
+
+      # Outside the dev shell, to build with the runner's own Rust and C++.
+      - name: Build Jacquard
+        if: steps.jacquard-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: make jacquard-build JACQUARD_REV=${{ steps.jacquard.outputs.rev }}
+
+      # Saved here, not at the end, so a failing test doesn't cost a rebuild.
+      - name: Save Jacquard to cache
+        if: steps.jacquard-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps/jacquard/target/release/jacquard
+          key: ${{ steps.jacquard-cache.outputs.cache-primary-key }}
+
+      - name: Bring-up ROM on the synthesized chip (Jacquard)
+        run: make jacquard-test NETLIST=build/synth/nl/chip_top.nl.v
+
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v7
@@ -69,5 +104,7 @@ jobs:
           path: |
             build/*.log
             build/*.txt
+            build/jacquard/bringup/*.log
+            build/jacquard/bringup/*.png
             librelane/runs/**/*.log
           if-no-files-found: ignore

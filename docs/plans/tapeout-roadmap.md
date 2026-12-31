@@ -170,7 +170,7 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 ### WS-P2-8 — CI (regression gate)
 
-**Status:** Workflow running since 2026-12-30 (PR #2, `.github/workflows/build.yml`), and it also runs LibreLane synthesis. Requiring it on `main` (task 3) is still to do.
+**Status:** Workflow running since 2026-12-30 (PR #2, `.github/workflows/build.yml`), and it also runs LibreLane synthesis. Since 2026-12-31 it runs the bring-up ROM on the synthesized netlist in Jacquard (`make jacquard-test`). Requiring it on `main` (task 3) is still to do.
 
 **Goal:** A GitHub Actions workflow that runs the RTL checks on every push/PR so regressions surface automatically.
 
