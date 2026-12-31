@@ -23,7 +23,7 @@ Delete the 20 KB of LUT-synthesized ROMs and serve KERNAL/BASIC/CHARGEN from an 
 ## Tasks (dependency order)
 
 1. **Flash read path in the controller.** ✅ *Done (QPI `0xEB`, commit 3f8e921).* Flash CS + read-only `0xEB` QPI read (reusing the quad stimulus) + flash enter-QPI init on CSN1 + two-device arbiter in `qspi_psram_ctrl`. `make sim-qspi` 6/6 with a read-only QPI flash BFM (`QspiFlashModel(QspiPsramModel)`).
-2. **ROM prefetch buffer.** *Deferred (optimization, not load-bearing — the 0.5 µs QPI read fits the cycle; ADR 0005 amendment).* On-die line buffer for sequential flash reads. **This is where the VIC CHARGEN path gets wired to issue its own flash reads (today it reads the controller's held `romDout`), finally exercising the worst-case CPU+VIC concurrency the arbiter is built for.** Co-design with the VIC c-access buffer.
+2. **ROM prefetch buffer.** *Deferred for the CPU (optimization: the 0.5 µs QPI read fits the cycle; ADR 0005 amendment).* The VIC's character fetches moved to [vic-memory-fetches.md](vic-memory-fetches.md) (2026-12-31).
 3. **`chip_core.sv` wiring.** ✅ *Done (commit ca3f2c7).* Flash port + `init_done` wired; `cs_flash_n` at bidir[39]; `rom_kernal`/`rom_basic`/`rom_chargen` instances deleted (`.sv` files remain until task 6).
 4. **`c64_buslogic` / `c64_system` ROM data routing.** ✅ *Done (commit ca3f2c7).* Single `romData` byte selected by the existing `cs_*` decode; early ROM trigger at `CYCLE_EXT0` (mirrors `psramCE`); flash offset map KERNAL@0x000000 / BASIC@0x002000 / CHARGEN@0x004000. ROM PLA decode unified via `cpu_rom_region()`.
 5. **Boot gating.** ✅ *Done (commit ca3f2c7).* Controller `init_done`; C64 core held in reset until `qspi_init_done` (both enter-QPI passes complete).

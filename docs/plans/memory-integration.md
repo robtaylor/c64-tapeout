@@ -88,14 +88,13 @@ Open items to verify during implementation, not blockers: the 6510 processor por
 2. **`chip_core.sv` memory split — DONE 2026-07-06.** `qspi_psram_ctrl` (main-RAM path, `~psram_is_lowpage` CE gate) + `zpstack_sram` (2× `sram256x8` for ZP+stack, `is_lowpage` CE) instantiated; `is_lowpage` decode + `ram_din` mux added; `sram_wrapper` instance removed.
 3. **Pads — DONE 2026-07-06.** `psram_cs_n`/`psram_sck` (always output) at bidir[33..34] and `psram_sio[3:0]` (bidir) at bidir[35..38], per [ADR 0004 §2](../adr/0004-external-qspi-psram.md); `oe_mask`/`ie_mask`/`out_drive` updated with per-lane `sio_oe`.
 4. **Sequencer early-trigger — DONE 2026-07-06 (commit 9284d4f).** Rather than retiming the shared `ramCE` (bounded to ~440 ns because `systemAddr` only carries `cpuAddr` from state 16), `c64_system.vhd` adds a **dedicated** `psramCE`/`psramAddr`/`psramWE` strobe firing at `CYCLE_EXT0` (state 0). `cpuAddr`/`cpuWe`/`cpuDo` are stable from state 0 (the CPU is paused between `enableCpu` pulses at state 31), so reads *and* writes trigger there with the full ~870 ns budget to the state-31 sample — well inside a ~500 ns quad read. The late `ramCE` stays for the 1-cycle ZP/stack path. The region gate `cpu_cs_ram` (valid regardless of `cpuHasBus`) is factored into `c64_buslogic.cpu_ram_sel()`, shared with the muxed `cs_ramLoc` so the two decodes can't drift. Verified: `sim-smoke` boots from the PSRAM BFM (hsync=62, psram reads=177/writes=175 through RAMTAS); `synth-test` clean; `sim-qspi` 3/3.
-5. **VIC c-access line-buffer (~40 B flops) — TODO (next).** Prefetch the badline sequential c-access burst so it is not serialised against the g-access. VIC PSRAM reads are currently *not* issued (only the CPU access triggers `psramCE`), so non-badline boot works but VIC RAM fetches return stale controller data. The dedicated `psramCE` strobe is the arbitration seam this plugs into. Land after the functional single-access integration (now proven).
+5. **VIC c-access line-buffer — moved** to [vic-memory-fetches.md](vic-memory-fetches.md) (2026-12-31), which covers every VIC fetch.
 6. **Cleanup — TODO, entangled with WS-P2-3.** Delete `src/sram_wrapper.sv` and drop the `USE_SRAM_MACROS` path — but `librelane/config.yaml` still lists `sram_wrapper.sv` + the 8× OCD-macro PDN/placement, so this must land with the WS-P2-3 PnR-config update (new sources: pulp/qspi/zpstack; 2× `sram256x8` macros; psram pad constraints). `rtl.f` still lists `sram_wrapper.sv`; the cocotb runner filters it explicitly. `CLAUDE.md` memory lines updated 2026-07-06.
 
 ## Deliverables
 
 - `chip_top.sv`/`chip_core.sv` updated (clock divider, memory split, pads)
 - `c64_system.vhd` updated (early-trigger `ramCE`); `c64_buslogic.vhd` unchanged for the split
-- VIC c-access line-buffer module
 - `vhdl.f`/`rtl.f` updated
 
 ## Exit criteria
@@ -104,7 +103,7 @@ Open items to verify during implementation, not blockers: the 6510 processor por
 - ✅ `make sim-smoke` boots through the KERNAL RAMTAS memory test, reading *and* writing bulk RAM via the PSRAM BFM (reads=177/writes=175), ZP/stack served on-die
 - ✅ QSPI traffic (CS#/SCK/SIO) visible on bidir[33..38]
 
-**Milestone met 2026-07-06 (commit 9284d4f).** Tasks 5 (VIC line-buffer) and 6 (cleanup, with WS-P2-3) remain.
+**Milestone met 2026-07-06 (commit 9284d4f).** Task 6 (cleanup, with WS-P2-3) remains.
 
 ## Links
 

@@ -12,7 +12,7 @@ The program is written for what this core's VIC can actually fetch today.
 VIC phi1 fetches never trigger an external memory read: c-accesses ($0400
 screen RAM) read the PSRAM controller's held read-data register, and
 g-accesses into the $1000-$1FFF character-ROM window read the flash
-controller's held ``romdata_q`` (rom-flash-integration.md task 2, deferred).
+controller's held ``romdata_q`` (docs/plans/vic-memory-fetches.md).
 Only colour RAM (on-die flops) is fetched correctly. So instead of painting
 screen RAM, the program pins ``romdata_q`` to a known byte (G_BYTE) and then
 never reads ROM again. Every g-access then returns G_BYTE, which makes the
