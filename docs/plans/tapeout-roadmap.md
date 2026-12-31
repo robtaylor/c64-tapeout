@@ -57,7 +57,7 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 **Goal:** Wire the controller into `c64_system`'s RAM ports, add the on-die ZP/stack SRAM carve-out, rework the sequencer for PSRAM latency, add the VIC line-buffer, and remove the bulk on-die SRAM.
 
-**Full design, tasks, and exit criteria: [`memory-integration.md`](memory-integration.md).** In short, six tasks in dependency order: (1) 64 MHz pad + ÷2 clock, (2) `chip_core.sv` memory split (`qspi_psram_ctrl` + 2× `sram256x8` ZP/stack, `is_lowpage` decode + `ram_din` mux), (3) pad wiring for CS#/SCK/SIO at bidir[33..38], (4) `c64_system.vhd` sequencer early-trigger, (5) ~40 B VIC c-access line-buffer (second increment), (6) cleanup. Exit: `make synth-test` clean, `make sim-smoke` boots from the PSRAM BFM with ZP/stack served on-die.
+**Full design, tasks, and exit criteria: [`memory-integration.md`](memory-integration.md).** In short, six tasks in dependency order: (1) 64 MHz pad + ÷2 clock, (2) `chip_core.sv` memory split (`qspi_psram_ctrl` + 2× `sram256x8` ZP/stack, `is_lowpage` decode + `ram_din` mux), (3) pad wiring for CS#/SCK/SIO at bidir[33..38], (4) `c64_system.vhd` sequencer early-trigger, (5) VIC c-access line-buffer (moved to WS-P2-11), (6) cleanup. Exit: `make synth-test` clean, `make sim-smoke` boots from the PSRAM BFM with ZP/stack served on-die.
 
 ### WS-P2-3 — LibreLane config cleanup
 
@@ -181,6 +181,10 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 **Exit criteria:** push/PR triggers the workflow; `synth-test` + both sims pass on a clean checkout.
 
+### WS-P2-11 — VIC memory fetches
+
+**Status:** Proposed (2026-12-31), blocks tapeout. The VIC never reads external memory, so the chip boots to BASIC but shows no readable text. **Plan: [`vic-memory-fetches.md`](vic-memory-fetches.md).**
+
 ## Dependencies between workstreams
 
 ```
@@ -188,6 +192,7 @@ WS-P2-1 (controller) ─┬─→ WS-P2-2 (RTL integration) ─┬─→ WS-P2-3
                       └─→ WS-P2-5 (cocotb) ──────────┘
                                                      ↓
                                             WS-P2-4 (chip-deco IP) ─→ WS-P2-6
+WS-P2-11 (VIC fetches) — after WS-P2-2; WS-P2-3 and WS-P2-6 have to be repeated on its result
 WS-P2-7 (board notes) — independent, do anytime
 ```
 

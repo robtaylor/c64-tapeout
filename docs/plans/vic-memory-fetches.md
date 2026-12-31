@@ -1,0 +1,70 @@
+# Plan: Give the VIC its own memory fetches
+
+**Status:** Proposed (2026-12-31). Blocks tapeout. Takes over task 5 of [memory-integration.md](memory-integration.md) and the VIC half of task 2 in [rom-flash-integration.md](rom-flash-integration.md).
+
+## Goal
+
+The C64 boots to BASIC and `READY.` is readable on the video output. Bitmaps, character sets in RAM and sprites work too, because they use the same fetches.
+
+## The problem
+
+The chip boots to BASIC, and the start-up message is in screen memory, but the text area shows noise. `c64_system.vhd` starts external reads only for the CPU (`psramCE` and `romCE`, both in `CYCLE_EXT0`). The VIC then samples whatever byte the CPU last read. Colour RAM and the registers are on the die, so colours are right.
+
+The bring-up ROM test passes because its expected picture was built around this: it parks a known byte in the ROM read register. It checks sync, colours and the pixel path, not fetches.
+
+## Constraint
+
+The CPU and the VIC can't both read in one cycle. [The schedule spike](../spikes/vic-fetch-schedule.md) shows that a line has room if glyphs are fetched ahead. It leaves two margins: 2 clocks per read, and 2 cycles to start fetching screen codes after BA falls.
+
+## Design
+
+**The VIC works out what it needs next.** Only `video_vicII_656x.vhd` knows its mode, row, column and sprite state, and it exports just the current address. A module outside would have to copy those state machines. So a second address generator goes inside the VIC, next to the existing one, and puts out requests: address, kind and column.
+
+**A new VHDL module, `vic_fetch`, queues the requests and holds the bytes.** It lives in `c64_system`, next to the VIC. It has to be VHDL because GHDL can't resolve Verilog modules there.
+
+| Fetch | When it's read | Held in |
+|---|---|---|
+| Screen codes, 40 per badline | Bursts of 10 from the moment BA falls, between up to three CPU writes | 40 bytes |
+| Glyph or bitmap bytes, 40 per line | From cycle 58 of the line before; on badlines, after their screen codes | 24 bytes |
+| Sprite pointers and data | Around the sprite's own two cycles, with the CPU halted | 4 bytes |
+| Idle byte at `$3FFF` or `$39FF` | Once per line | 1 byte |
+
+That's about 550 flops of data plus control, next to about 6,200 in the chip now, and no SRAM macros. The VIC already keeps the line's codes in `charStore`, a shift register that can't be read at a chosen column. If the 40 bytes replace the code half of it, about 320 of those flops come back. The colour half stays.
+
+**The controller gets a third port for the VIC.** It has its own latch, a 24-bit address, a device select, a length and a byte stream. Sharing the RAM port won't work: a CPU request would overwrite the address in the middle of a VIC burst. The VIC also needs bursts from both devices, because everything it reads at `$1000-$1FFF` comes from the character ROM.
+
+**The sequencer in `c64_system` protects the CPU's deadline.** It knows the cycle phase, so it opens a window in which a VIC read may start. The controller's arbiter stays unaware of phase. While BA halts the CPU, `psramCE` and `romCE` must stop, because today they'd repeat the stalled read every cycle.
+
+**One function defines the VIC's memory map.** `vic_region(addr)` in `c64_buslogic`, in the style of `cpu_rom_region`, returns character ROM, on-die low page or PSRAM. Today's `vicCharLoc` and the return muxes follow the current address, so they'd misroute a byte fetched ahead. `vic_fetch` replaces that path, including `lastVicDi`, which also supplies the CPU's open-bus value. Reads below `$0200` go to the on-die SRAM, which the CPU shares.
+
+**What gets less faithful.** Glyphs are read up to a line early. A program that writes `$D011`, `$D016` or `$D018` in the middle of a line, or rewrites a glyph just before it's drawn, can show the old one. When one of those registers is written, the VIC drops what it fetched and starts again, and we accept whatever doesn't arrive in time.
+
+## Tasks, in order
+
+1. **Failing test. Done (2026-12-31).** `make jacquard-test-ready` boots the real ROMs, reads the text off the last video frame by matching the character ROM, and requires the start-up message. It takes about 4 minutes and fails today.
+2. **Fast test.** Extend the bring-up ROM to write text to screen memory, and check it with `read_screen` in `scripts/cosim_video.py`. Two frames take about 30 seconds, so this can run in CI. Add a badline with the CPU writing, a character set in RAM, a bitmap and eight sprites.
+3. **VIC port and burst reads in `qspi_psram_ctrl`.** The serial engine already takes a length and returns 32-bit words. In `make sim-qspi`, measure back-to-back reads and the clocks per extra byte; the spike assumes 4. Check the PSRAM datasheet's limits on burst time and page crossing.
+4. **Start window and `vic_region`.** Assert in simulation that every CPU read completes before its sample.
+5. **Screen codes and glyphs.** The VIC's request generator and `vic_fetch`, for text, then bitmap and extended-colour modes. `make jacquard-test-ready` passes after this step.
+6. **Sprites and the idle byte.**
+7. **Close timing.** Run synthesis and `make librelane`, then both tests on the routed netlist. Add the fast test to CI.
+8. **Records.** Amend ADR 0005, whose 2026-07-07 amendment calls the buffer optional, and ADR 0004's line-buffer note. Remove the parked-byte trick from the bring-up ROM and the "fails until" note from the Makefile.
+
+Tasks 2 and 3 are independent. The rest follow in order.
+
+## Exit criteria
+
+- `make jacquard-test-ready` passes on the routed netlist.
+- The fast test passes in CI, with all of its modes.
+- No CPU read misses its sample in any test.
+- Timing passes at the corners that pass today.
+
+## If it doesn't fit
+
+1. **Flash continuous-read mode.** Drops the command byte, which saves 4 clocks per flash read. ADR 0005 rejected it because a sequential buffer would absorb that cost, but glyph reads aren't sequential, so the reason doesn't hold here. PSRAM reads stay as they are, so it helps ROM text and not RAM graphics.
+2. **Character ROM in on-die SRAM.** Eight `sram512x8` macros, copied from flash at boot. [The macro spike](../spikes/onchip-sram-macro-count.md) routed 25 of them, but without DRC or LVS. ROM text no longer needs the bus for glyphs; RAM graphics still do. Needs an ADR.
+3. **CPU wait states.** Always work, but break the cycle-accuracy decision in [memory-integration.md](memory-integration.md).
+
+## Decision needed
+
+Is the mid-line behaviour above acceptable? It affects some demos and games with raster effects, and no BASIC program.
