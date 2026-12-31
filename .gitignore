@@ -11,12 +11,12 @@ librelane/runs/
 # IP cloned at setup time (consider promoting to submodules)
 deps/gf180mcu_ocd_ip_sram/
 
+# Jacquard clone (`make jacquard-build`)
+deps/jacquard/
+
 # Nix
 .nix-shell-gcroot
 result
-
-# Jacquard vendor symlink (created on-demand by `make vendor`)
-vendor
 
 # Simulation
 cocotb/sim_build*/
