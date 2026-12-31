@@ -187,6 +187,13 @@ TIMING_IR          := $(JACQUARD_OUT)/chip_top__$(JACQUARD_CORNER).jtir
 $(JACQUARD_OUT):
 	mkdir -p $@
 
+jacquard-rev: ## Print the commit that jacquard-build would use
+	@case "$(JACQUARD_REV)" in \
+	    origin/*) git ls-remote $(JACQUARD_REPO) refs/heads/$(JACQUARD_REV:origin/%=%) | cut -f1 ;; \
+	    *) echo "$(JACQUARD_REV)" ;; \
+	esac
+.PHONY: jacquard-rev
+
 # Only the 9-track cell models are fetched, so this build suits this chip only.
 jacquard-build: ## Fetch Jacquard's latest main and build it (needs Rust)
 	test -d $(JACQUARD_DIR)/.git || git clone $(JACQUARD_REPO) $(JACQUARD_DIR)
