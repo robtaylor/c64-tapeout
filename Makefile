@@ -246,6 +246,16 @@ jacquard-test: ## Run the bring-up ROM on NETLIST and check its video frames
 	    $(JACQUARD_COSIM) --max-clock-edges $(BRINGUP_EDGES)
 .PHONY: jacquard-test
 
+# Boots the real ROMs and reads the prompt off the last video frame, so it needs
+# working VIC fetches. Fails until docs/plans/vic-memory-fetches.md is done.
+READY_EDGES        ?= 281800000
+
+jacquard-test-ready: ## Boot NETLIST to BASIC and check that READY. is readable on the video
+	python3 scripts/check_ready_screen.py --config $(COSIM_CONFIG) \
+	    --out-dir $(JACQUARD_OUT)/ready -- \
+	    $(JACQUARD_COSIM) --max-clock-edges $(READY_EDGES)
+.PHONY: jacquard-test-ready
+
 jacquard-test-synth: librelane-synth ## Synthesize the current RTL, then run jacquard-test on it
 	$(MAKE) jacquard-test NETLIST=$(SYNTH_VIEWS)/nl/chip_top.nl.v
 .PHONY: jacquard-test-synth

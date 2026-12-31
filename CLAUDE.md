@@ -40,6 +40,7 @@ make jacquard-build    # Build Jacquard's latest main in deps/jacquard
 make jacquard-cosim    # Jacquard cosim of the layout in final/, CPU backend
 make jacquard-test     # Bring-up ROM on that layout, checking the video frames
 make jacquard-test-synth # The same on a fresh synthesis of the RTL
+make jacquard-test-ready # Boot to BASIC and read READY. off the video
 make jacquard-ir       # Jacquard timing IR; needs jacquard-opensta, not used by cosim yet
 ```
 
