@@ -1,6 +1,6 @@
 # Plan: Give the VIC its own memory fetches
 
-**Status:** Accepted (2027-01-01); only task 1 is done. Blocks tapeout. Takes over task 5 of [memory-integration.md](memory-integration.md) and the VIC half of task 2 in [rom-flash-integration.md](rom-flash-integration.md).
+**Status:** Accepted (2027-01-01); tasks 1 to 3 are done. Blocks tapeout. Takes over task 5 of [memory-integration.md](memory-integration.md) and the VIC half of task 2 in [rom-flash-integration.md](rom-flash-integration.md).
 
 ## Goal
 
@@ -60,15 +60,13 @@ Graphics outside bank 0 don't work either, because there is no CIA2 ([ADR 0001](
 ## Tasks, in order
 
 1. **Failing test. Done (2026-12-31).** `make jacquard-test-ready` boots the real ROMs, reads the text off the last video frame by matching the character ROM, and requires the start-up message. It takes about 4 minutes and fails today.
-2. **Fast test.** Extend the bring-up ROM to write text to screen memory, and check it with `read_screen` in `scripts/cosim_video.py`. Two frames take about 30 seconds, so this can run in CI. Add a badline with the CPU writing, a character set in RAM, a bitmap and eight sprites.
-3. **VIC port and burst reads in `qspi_psram_ctrl`.** The serial engine already takes a length and returns 32-bit words. In `make sim-qspi`, measure back-to-back reads and the clocks per extra byte; the spike assumes 4. Check the PSRAM datasheet's limits on burst time and page crossing.
+2. **Fast test. Done (2027-01-01).** `make jacquard-test-fetches` shows text from the character ROM, text from RAM, a bitmap, extended-colour text and eight sprites, one per frame, and checks every pixel. The CPU runs from PSRAM and writes to it throughout. It takes about 30 seconds and fails today in every mode. On the same C64 RTL with memory that answers at once, all five modes match, so the expected pictures are right.
+3. **VIC port and burst reads in `qspi_psram_ctrl`. Done (2027-01-01).** `make sim-qspi` measures 35 clocks between single reads and 4 for each further byte, as the spike assumed. Nothing uses the port yet. The PSRAM crosses pages in linear bursts up to 84 MHz and allows 3 µs per access; the longest burst, 31 bytes, takes 2.4 µs. The flash part isn't chosen, so its limits still need checking.
 4. **Start window and `vic_region`.** Assert in simulation that every CPU read completes before its sample.
 5. **Screen codes and glyphs.** The VIC's request generator and `vic_fetch`, for text, then bitmap and extended-colour modes. `make jacquard-test-ready` passes after this step.
 6. **Sprites and the idle byte.**
 7. **Close timing.** Run synthesis and `make librelane`, then both tests on the routed netlist. Add the fast test to CI.
 8. **Records.** Amend ADR 0005, whose 2026-07-07 amendment calls the buffer optional, and ADR 0004's line-buffer note. Record there that graphics are read early, and what that costs. Remove the parked-byte trick from the bring-up ROM and the "fails until" note from the Makefile.
-
-Tasks 2 and 3 are independent. The rest follow in order.
 
 ## Exit criteria
 
