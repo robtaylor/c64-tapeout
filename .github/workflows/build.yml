@@ -3,6 +3,7 @@ name: Build check
 # Checks that the pinned toolchain installs and that the design gets through
 # GHDL, Yosys, the RTL simulations and LibreLane synthesis, and that the
 # synthesized chip draws the right picture. No place and route.
+# A second job checks the multi-role die (docs/spikes/multi-role-die.md).
 
 on:
   push:
@@ -17,16 +18,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    # Every step runs in the nix dev shell; a job's first one downloads it.
+    shell: nix develop --accept-flake-config --command bash -eo pipefail {0}
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       COCOTB_PYTHON: python3
-    defaults:
-      run:
-        # Every step runs in the nix dev shell; the first one downloads it.
-        shell: nix develop --accept-flake-config --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v7
 
@@ -116,4 +118,38 @@ jobs:
             build/jacquard/bringup/*.log
             build/jacquard/bringup/*.png
             librelane/runs/**/*.log
+          if-no-files-found: ignore
+
+  multi-role-die:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Install toolchain
+        run: "true"
+
+      - name: VHDL cores to Verilog (GHDL)
+        run: bash spike/multi_role/build.sh
+
+      - name: PHI2-only CIA against the original
+        run: python3 spike/multi_role/check_cia.py 1000000
+
+      - name: Five dies on a board, every graphics mode
+        run: python3 spike/multi_role/check_rtl.py fetches
+
+      - name: Fetch PDK
+        run: make clone-pdk
+
+      - name: Synthesize the die
+        run: bash spike/multi_role/synth.sh die "$PWD/gf180mcu"
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: multi-role-die-logs
+          path: build/role/**/*.log
           if-no-files-found: ignore
