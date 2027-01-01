@@ -1,0 +1,36 @@
+{
+  "clock_gpio": 0,
+  "reset_gpio": 1,
+  "reset_active_high": false,
+  "reset_cycles": 20,
+  "num_cycles": 200000,
+  "clock_period_ps": 7930,
+  "raster_sinks": [
+    {
+      "name": "video",
+      "strobe": "pixel",
+      "hsync": "hsync",
+      "vsync": "vsync",
+      "data": [
+        "colour[0]",
+        "colour[1]",
+        "colour[2]",
+        "colour[3]",
+        "fault"
+      ],
+      "max_width": 520,
+      "max_height": 320,
+      "min_pixels": 100000,
+      "socket": "/tmp/role-video.sock"
+    }
+  ],
+  "port_mapping": {
+    "inputs": {
+      "0": "clk",
+      "1": "rst_n"
+    },
+    "outputs": {
+      "2": "pixel"
+    }
+  }
+}
