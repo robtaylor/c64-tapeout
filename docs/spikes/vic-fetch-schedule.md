@@ -17,7 +17,7 @@ Single-byte reads issued back to back take 35 pad clocks each, and a C64 cycle h
 - the CPU uses the bus in every cycle in which it isn't halted, which is the worst case;
 - each glyph is a separate read, and screen codes come in bursts of 10 bytes;
 - a sprite needs one pointer read and one 3-byte burst;
-- each further byte of a burst takes 4 clocks, which has not been measured;
+- each further byte of a burst takes 4 clocks, measured on 2027-01-01 by `make sim-qspi`;
 - a glyph that can no longer arrive in time is skipped.
 
 ## Findings

@@ -31,7 +31,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, RisingEdge, SimTimeoutError, Timer, with_timeout
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, SimTimeoutError, Timer, with_timeout
 from cocotb.utils import get_sim_time
 
 from qspi_flash_model import QspiFlashModel
@@ -57,8 +57,9 @@ QRD_DUMMY_CYCLES = 6
 
 # Same discipline for the flash 0xEB QPI quad read: this is the RTL's
 # FRD_DUMMY parameter and the flash BFM's read_dummy_cycles. QPI 0xEB read
-# latency is part-specific (2 mode + 4 dummy = 6 SCK, per ADR 0005 amendment).
-FRD_DUMMY_CYCLES = 6
+# latency is part-specific (2 mode + 4 dummy = 6 SCK, per ADR 0005 amendment), and
+# the chip uses 6. Here it differs from the PSRAM's, so that mixing them up fails.
+FRD_DUMMY_CYCLES = 8
 
 # Generous per-access budget: enter-QPI (~8 SCK) + read (~16 SCK) etc., each
 # SCK = 2 controller clocks, plus FSM overhead. 4000 clocks is comfortable.
@@ -102,6 +103,10 @@ async def _reset(dut) -> None:
     dut.ramWE.value = 0
     dut.romAddr.value = 0
     dut.romCE.value = 0
+    dut.vicReq.value = 0
+    dut.vicFlash.value = 0
+    dut.vicAddr.value = 0
+    dut.vicLen.value = 0
     dut.sio_i.value = 0
     await Timer(200, unit="ns")
     await RisingEdge(dut.clk)
@@ -344,7 +349,8 @@ async def _watch_selects(dut, log: list[dict]) -> None:
 
     ``pulses`` is the number of SCK rises while selected, ``setup`` the time from
     select to the first of them, ``hold`` the time from the last SCK fall to
-    deselect, and ``high`` the time since the same device was last selected.
+    deselect, ``low`` the whole time selected, and ``high`` the time since the same
+    device was last selected.
     """
 
     def clocks(since_ps: int) -> int:
@@ -378,6 +384,7 @@ async def _watch_selects(dut, log: list[dict]) -> None:
         elif now is not None:
             assert sck == 0, "SCK is high at deselect"
             now["hold"] = clocks(fall)
+            now["low"] = clocks(now["start"])
             log.append(now)
             released[now["device"]], now = time, None
         else:
@@ -407,16 +414,17 @@ async def test_chip_select_timing(dut):
 
     # Enter-QPI is 8 bits on one lane. A write is 8 + 24 + 8 bits on four, and a
     # read adds the dummy cycles.
-    write, read = 10, 10 + QRD_DUMMY_CYCLES
+    write = 10
+    read, flash_read = write + QRD_DUMMY_CYCLES, write + FRD_DUMMY_CYCLES
     expected = [
         ("psram", 8),
         ("flash", 8),
         ("psram", write),
         ("psram", read),
         ("psram", read),
-        ("flash", read),
+        ("flash", flash_read),
         ("psram", read),
-        ("flash", read),
+        ("flash", flash_read),
     ]
     assert [(t["device"], t["pulses"]) for t in log] == expected
     for t in log:
@@ -424,10 +432,209 @@ async def test_chip_select_timing(dut):
             f"{t['device']}: {t['pulses']} pulses, setup {t['setup']}, "
             f"hold {t['hold']}, high before {t['high']} clocks"
         )
+    _check_selects(log)
+
+
+def _check_selects(log: list[dict]) -> None:
     for t in log:
         assert t["setup"] >= 1, f"no time from select to SCK: {t}"
         assert t["hold"] >= 1, f"no time from SCK to deselect: {t}"
         assert t["high"] is None or t["high"] * CLK_PERIOD_PS >= 18_000, f"tCPH: {t}"
+        assert t["low"] * CLK_PERIOD_PS <= 3_000_000, f"tCEM: {t}"
+
+
+# --------------------------------------------------------------------- #
+#  VIC port
+# --------------------------------------------------------------------- #
+# The VIC fetch plan's schedule rests on these two (docs/spikes/vic-fetch-schedule.md).
+READ_SPACING = 35       # clocks from one single-byte read to the next, back to back
+BURST_BYTE = 4          # clocks that each further byte adds
+
+
+class _VicPort:
+    """Drives and watches the VIC port as logic on clk/2 would.
+
+    It samples the outputs in every second clock and changes its request at the end
+    of one of those. ``phase`` says which clocks they are.
+    """
+
+    def __init__(self, dut, phase: int = 0) -> None:
+        self.dut = dut
+        self.phase = phase
+        self.clock = 0
+        self.acks: list[int] = []               # in clocks
+        self.data: list[tuple[int, int]] = []   # clock, byte
+        self._watcher = cocotb.start_soon(self._watch())
+
+    async def _watch(self) -> None:
+        while True:
+            await FallingEdge(self.dut.clk)
+            self.clock += 1
+            if self.clock % 2 != self.phase:
+                continue
+            if int(self.dut.vicAck.value):
+                self.acks.append(self.clock)
+            if int(self.dut.vicValid.value):
+                self.data.append((self.clock, int(self.dut.vicDout.value)))
+
+    def stop(self) -> None:
+        self._watcher.cancel()
+
+    async def tick(self, count: int = 1) -> None:
+        """Wait for the next ``count`` clk/2 edges."""
+        for _ in range(count):
+            await RisingEdge(self.dut.clk)
+            while self.clock % 2 != self.phase:
+                await RisingEdge(self.dut.clk)
+
+    async def wait_acks(self, count: int) -> None:
+        for _ in range(ACCESS_BUDGET_CLOCKS):
+            if len(self.acks) >= count:
+                return
+            await self.tick()
+        raise AssertionError(f"{len(self.acks)} of {count} requests were taken")
+
+    def request(self, addr: int, length: int, flash: bool = False) -> None:
+        self.dut.vicAddr.value = addr
+        self.dut.vicLen.value = length
+        self.dut.vicFlash.value = int(flash)
+        self.dut.vicReq.value = 1
+
+    def withdraw(self) -> None:
+        self.dut.vicReq.value = 0
+
+    async def burst(self, addr: int, length: int, flash: bool = False) -> bytes:
+        acks, start_at = len(self.acks), len(self.data)
+        await self.tick()
+        self.request(addr, length, flash)
+        await self.wait_acks(acks + 1)
+        self.withdraw()
+        await ClockCycles(self.dut.clk, 2 * READ_SPACING + length * BURST_BYTE)
+        return bytes(byte for _, byte in self.data[start_at:])
+
+
+@cocotb.test()
+async def test_vic_bursts(dut):
+    """Bursts of several lengths from both devices, across a PSRAM page, with each
+    byte and each ack seen exactly once by logic on clk/2, at either phase."""
+    log: list[dict] = []
+    cocotb.start_soon(_watch_selects(dut, log))
+    psram, flash = await _bringup(dut)
+    await ClockCycles(dut.clk, 8)
+    log.clear()                                 # the enter-QPI commands
+    pattern = bytes((i * 37 + 11) & 0xFF for i in range(64))
+    psram.load(0x05E0, pattern)                 # pages are 512 bytes
+    flash.load(0x01_4000, pattern[::-1])
+    expected = []
+    for phase in (0, 1):
+        vic = _VicPort(dut, phase)
+        for length in (1, 2, 3, 4, 5, 10, 31):
+            for offset in (0, 21):
+                # The PSRAM has 16 address bits here, so the rest must be ignored.
+                psram.reads.clear()
+                got = await vic.burst(0xFF_05E0 + offset, length)
+                assert got == pattern[offset:offset + length], f"PSRAM, {length} bytes"
+                assert [a for a, _ in psram.reads] == [0x05E0 + offset + i for i in range(length)]
+                got = await vic.burst(0x01_4000 + offset, length, flash=True)
+                assert got == pattern[::-1][offset:offset + length], f"flash, {length} bytes"
+                expected += [("psram", 8 + QRD_DUMMY_CYCLES + 2 * length),
+                             ("flash", 8 + FRD_DUMMY_CYCLES + 2 * length)]
+        assert len(vic.acks) == 28
+        vic.stop()
+    assert [(t["device"], t["pulses"]) for t in log] == expected
+    _check_selects(log)
+    dut._log.info(f"longest time selected: {max(t['low'] for t in log)} clocks")
+
+
+@cocotb.test()
+async def test_vic_read_spacing(dut):
+    """Measures what the schedule model assumes: the time from one PSRAM read to the
+    next with the request held, and what each further byte costs."""
+    await _bringup(dut)
+    vic = _VicPort(dut)
+
+    async def spacing(length: int) -> float:
+        vic.acks.clear()
+        vic.request(0x0400, length)
+        await vic.wait_acks(9)
+        vic.withdraw()
+        await ClockCycles(dut.clk, 200)
+        # Over 8 reads, because sampling every second clock rounds each one.
+        return (vic.acks[8] - vic.acks[0]) / 8
+
+    single = await spacing(1)
+    dut._log.info(f"single-byte reads: {single} clocks apart")
+    assert single == READ_SPACING
+    for length in (3, 10):
+        clocks = await spacing(length)
+        dut._log.info(f"{length}-byte bursts: {clocks} clocks apart")
+        assert clocks == READ_SPACING + (length - 1) * BURST_BYTE
+
+
+@cocotb.test()
+async def test_vic_yields_to_cpu(dut):
+    """CPU requests that arrive during a burst wait for its end, then run before the
+    VIC's next one, and keep their own data."""
+    psram, flash = await _bringup(dut)
+    vic = _VicPort(dut)
+    psram.load(0x0400, bytes(range(16)))
+    psram.poke(0x2000, 0x77)
+    flash.load(0x1234, b"\x99")
+
+    vic.request(0x0400, 10)
+    await vic.wait_acks(1)
+    vic.request(0x0408, 2)                      # waits behind the CPU
+    dut.ramAddr.value = 0x2000
+    dut.ramWE.value = 0
+    dut.ramCE.value = 1
+    dut.romAddr.value = 0x1234
+    dut.romCE.value = 1
+    await RisingEdge(dut.clk)
+    dut.ramCE.value = 0
+    dut.romCE.value = 0
+    await _wait_ready(dut)
+    assert int(dut.ramDout.value) == 0x77
+    assert len(vic.data) == 10, "the burst was cut short"
+    await _wait_rom_ready(dut)
+    assert int(dut.romDout.value) == 0x99
+    assert len(vic.acks) == 1, "the VIC ran before the CPU"
+    await vic.wait_acks(2)
+    vic.withdraw()
+    await ClockCycles(dut.clk, 200)
+    assert bytes(b for _, b in vic.data) == bytes(range(10)) + b"\x08\x09"
+    assert int(dut.ramDout.value) == 0x77, "a burst changed the CPU's read data"
+    assert int(dut.romDout.value) == 0x99, "a burst changed the CPU's ROM data"
+
+
+@cocotb.test()
+async def test_vic_withdraws(dut):
+    """A withdrawn request runs only if its ack shows by the next clk/2 edge. Sweeps
+    the withdrawal across the end of another read, at both phases."""
+    psram, _ = await _bringup(dut)
+    psram.load(0x0400, b"\xA1\xB2")
+    for phase in (0, 1):
+        vic = _VicPort(dut, phase)
+        outcomes = set()
+        for ticks in range(1, READ_SPACING // 2 + 4):
+            vic.acks.clear()
+            vic.data.clear()
+            await vic.tick()
+            vic.request(0x0400, 1)
+            await vic.wait_acks(1)
+            vic.request(0x0401, 1)
+            await vic.tick(ticks)
+            before = len(vic.acks)
+            vic.withdraw()
+            await vic.tick()
+            known = len(vic.acks)
+            await ClockCycles(dut.clk, 200)
+            assert len(vic.acks) == known, "the ack came too late to notice"
+            assert bytes(b for _, b in vic.data) == b"\xA1\xB2"[:known]
+            outcomes.add((before, known))
+        vic.stop()
+        # Withdrawn in time, taken at that moment, and taken before.
+        assert outcomes == {(1, 1), (1, 2), (2, 2)}
+        dut._log.info(f"phase {phase}: acks before and after withdrawing: {sorted(outcomes)}")
 
 
 # --------------------------------------------------------------------- #
@@ -456,6 +663,7 @@ def qspi_runner() -> None:
     extra_build_args: list[str] = []
     if sim == "verilator":
         extra_build_args += [
+            "--assert",
             "--Wno-fatal",
             "-Wno-WIDTHEXPAND",
             "-Wno-WIDTHTRUNC",

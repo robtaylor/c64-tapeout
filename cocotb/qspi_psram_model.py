@@ -36,7 +36,7 @@ Signals (all from the controller's point of view, driven onto the DUT):
 from __future__ import annotations
 
 import cocotb
-from cocotb.triggers import Edge, FallingEdge
+from cocotb.triggers import Edge, FallingEdge, First, RisingEdge
 
 
 # QSPI PSRAM command opcodes
@@ -113,7 +113,7 @@ class QspiPsramModel:
         Raises ``_CSDeasserted`` if CS# goes high first.
         """
         while True:
-            await Edge(self.sck)
+            await First(Edge(self.sck), RisingEdge(self.cs_n))
             if self._cs_high():
                 raise _CSDeasserted
             if int(self.sck.value) == want_level:
@@ -175,17 +175,22 @@ class QspiPsramModel:
             self.sio_i.value = 0
 
     async def _do_quad_read(self) -> None:
-        """Serve one ``0xEB`` quad read: addr (24×4) + dummy + one data byte.
+        """Serve one ``0xEB`` quad read: addr (24×4) + dummy + data until CS# rises.
+
+        The address counts up linearly, across pages too: the APS1604M allows
+        that up to 84 MHz. ``reads`` gets one entry for each whole byte sent,
+        with all 24 address bits.
 
         Shared by the PSRAM responder here and the read-only flash subclass, so
         the read wire-protocol is single-sourced.
         """
-        addr = await self._recv(24, 4) & (self.size - 1)
+        addr = await self._recv(24, 4)
         await self._dummy(self.read_dummy_cycles)
-        byte = self.mem[addr]
-        await self._send_byte_quad(byte)
-        self.reads.append((addr, byte))
-        await self._wait_cs_high()
+        while True:                 # until _CSDeasserted
+            byte = self.peek(addr)
+            await self._send_byte_quad(byte)
+            self.reads.append((addr, byte))
+            addr += 1
 
     async def _transaction(self) -> None:
         cmd_lanes = 4 if self.qpi else 1
