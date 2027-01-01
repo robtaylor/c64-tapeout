@@ -396,6 +396,7 @@ def chip_core_runner() -> None:
     extra_build_args: list[str] = []
     if sim == "verilator":
         extra_build_args += [
+            "--assert",
             "--Wno-fatal",
             "-Wno-WIDTHEXPAND",
             "-Wno-WIDTHTRUNC",

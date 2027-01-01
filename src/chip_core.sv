@@ -302,6 +302,15 @@ module chip_core #(
         .romCE      (rom_ce),
         .romDout    (rom_dout),     // flash byte -> c64_system.romData
         .romReady   (rom_ready),
+        // VIC bursts: nothing asks for them until vic_fetch exists
+        // (docs/plans/vic-memory-fetches.md)
+        .vicReq     (1'b0),
+        .vicFlash   (1'b0),
+        .vicAddr    (24'h0),
+        .vicLen     (5'd0),
+        .vicAck     (),
+        .vicValid   (),
+        .vicDout    (),
         .init_done  (qspi_init_done),
         .cs_n       (psram_cs_n),
         .cs_flash_n (psram_cs_flash_n),

@@ -16,7 +16,7 @@ The model therefore implements exactly two commands:
     use ``0x38`` for enter-QPI; note this differs from the PSRAM's ``0x35``.)
     The part must be QPI-capable with its QE bit set at provisioning — modelled
     here by simply honouring the enter-QPI command at boot.
-  * ``0xEB`` Fast Read Quad — cmd (2×4) + addr (6×4) + dummy + data (2×4), all
+  * ``0xEB`` Fast Read Quad — cmd (2×4) + addr (6×4) + dummy + data until CS# rises, all
     over 4 lanes once in QPI mode, MSB/high-nibble first. Read-only.
 
 No write/erase/program — a ROM is read-only. Any other opcode is ignored until
