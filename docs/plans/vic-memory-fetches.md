@@ -1,6 +1,6 @@
 # Plan: Give the VIC its own memory fetches
 
-**Status:** Proposed (2026-12-31). Blocks tapeout. Takes over task 5 of [memory-integration.md](memory-integration.md) and the VIC half of task 2 in [rom-flash-integration.md](rom-flash-integration.md).
+**Status:** Accepted (2027-01-01); only task 1 is done. Blocks tapeout. Takes over task 5 of [memory-integration.md](memory-integration.md) and the VIC half of task 2 in [rom-flash-integration.md](rom-flash-integration.md).
 
 ## Goal
 
@@ -37,7 +37,25 @@ That's about 550 flops of data plus control, next to about 6,200 in the chip now
 
 **One function defines the VIC's memory map.** `vic_region(addr)` in `c64_buslogic`, in the style of `cpu_rom_region`, returns character ROM, on-die low page or PSRAM. Today's `vicCharLoc` and the return muxes follow the current address, so they'd misroute a byte fetched ahead. `vic_fetch` replaces that path, including `lastVicDi`, which also supplies the CPU's open-bus value. Reads below `$0200` go to the on-die SRAM, which the CPU shares.
 
-**What gets less faithful.** Glyphs are read up to a line early. A program that writes `$D011`, `$D016` or `$D018` in the middle of a line, or rewrites a glyph just before it's drawn, can show the old one. When one of those registers is written, the VIC drops what it fetched and starts again, and we accept whatever doesn't arrive in time.
+**A fetched byte is dropped when the prediction it was based on turns out wrong.** Each run of fetches keeps the state it assumed, and the VIC compares that with the live state:
+
+- **Screen codes:** the screen memory address and the starting column.
+- **Glyphs:** the character set or bitmap address, the bitmap and extended-colour bits, display or idle state, the row and the starting column. A text glyph also goes when its screen code is replaced.
+
+This one rule covers register writes and badlines that are forced or cancelled. Writing `$D016` drops nothing, because it doesn't affect addresses.
+
+## What gets less faithful
+
+A real C64 reads each glyph about a cycle before drawing it. Here it's read up to a line early, so some tricks can show old graphics. We accept that for this chip (2027-01-01). It affects some demos and games, and no BASIC program. Each trick has an issue, and counts as unsupported until its test passes.
+
+| Trick | Expected, from [the model](../spikes/vic-fetch-schedule.md) | Issue |
+|---|---|---|
+| Changing `$D018` or the graphics mode mid-line | Some glyphs late; exact if changed in the border, early enough | [#6](https://github.com/robtaylor/c64-tapeout/issues/6) |
+| FLI, a forced badline on every line | Fits, without sprites | [#7](https://github.com/robtaylor/c64-tapeout/issues/7) |
+| FLD, DMA delay and linecrunch | Not modelled | [#8](https://github.com/robtaylor/c64-tapeout/issues/8) |
+| Rewriting a glyph or `$3FFF` just before it's drawn | Old byte shown | [#9](https://github.com/robtaylor/c64-tapeout/issues/9) |
+
+Graphics outside bank 0 don't work either, because there is no CIA2 ([ADR 0001](../adr/0001-system-scope-and-clock.md)).
 
 ## Tasks, in order
 
@@ -48,7 +66,7 @@ That's about 550 flops of data plus control, next to about 6,200 in the chip now
 5. **Screen codes and glyphs.** The VIC's request generator and `vic_fetch`, for text, then bitmap and extended-colour modes. `make jacquard-test-ready` passes after this step.
 6. **Sprites and the idle byte.**
 7. **Close timing.** Run synthesis and `make librelane`, then both tests on the routed netlist. Add the fast test to CI.
-8. **Records.** Amend ADR 0005, whose 2026-07-07 amendment calls the buffer optional, and ADR 0004's line-buffer note. Remove the parked-byte trick from the bring-up ROM and the "fails until" note from the Makefile.
+8. **Records.** Amend ADR 0005, whose 2026-07-07 amendment calls the buffer optional, and ADR 0004's line-buffer note. Record there that graphics are read early, and what that costs. Remove the parked-byte trick from the bring-up ROM and the "fails until" note from the Makefile.
 
 Tasks 2 and 3 are independent. The rest follow in order.
 
@@ -62,9 +80,5 @@ Tasks 2 and 3 are independent. The rest follow in order.
 ## If it doesn't fit
 
 1. **Flash continuous-read mode.** Drops the command byte, which saves 4 clocks per flash read. ADR 0005 rejected it because a sequential buffer would absorb that cost, but glyph reads aren't sequential, so the reason doesn't hold here. PSRAM reads stay as they are, so it helps ROM text and not RAM graphics.
-2. **Character ROM in on-die SRAM.** Eight `sram512x8` macros, copied from flash at boot. [The macro spike](../spikes/onchip-sram-macro-count.md) routed 25 of them, but without DRC or LVS. ROM text no longer needs the bus for glyphs; RAM graphics still do. Needs an ADR.
+2. **Character ROM in on-die SRAM** ([#10](https://github.com/robtaylor/c64-tapeout/issues/10)). Eight `sram512x8` macros, copied from flash at boot. There is room for them: [the macro spike](../spikes/onchip-sram-macro-count.md) routed 25 of them, but without DRC or LVS. The VIC could then read ROM glyphs in its own half cycle, so mid-line changes would be exact for ROM text, and slower reads would fit. RAM graphics would still be fetched ahead. Needs an ADR.
 3. **CPU wait states.** Always work, but break the cycle-accuracy decision in [memory-integration.md](memory-integration.md).
-
-## Decision needed
-
-Is the mid-line behaviour above acceptable? It affects some demos and games with raster effects, and no BASIC program.

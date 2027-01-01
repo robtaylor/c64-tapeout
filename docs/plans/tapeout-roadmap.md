@@ -183,7 +183,7 @@ Settled params: **controller clock 64 MHz** (2× the 32 MHz SCK; `f_sck = f_clk/
 
 ### WS-P2-11 — VIC memory fetches
 
-**Status:** Proposed (2026-12-31), blocks tapeout. The VIC never reads external memory, so the chip boots to BASIC but shows no readable text. **Plan: [`vic-memory-fetches.md`](vic-memory-fetches.md).**
+**Status:** Accepted (2027-01-01), blocks tapeout. The VIC never reads external memory, so the chip boots to BASIC but shows no readable text. **Plan: [`vic-memory-fetches.md`](vic-memory-fetches.md).**
 
 ## Dependencies between workstreams
 
