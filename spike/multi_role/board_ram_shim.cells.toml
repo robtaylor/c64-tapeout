@@ -1,0 +1,15 @@
+schema_version = "1.1"
+
+[cells.board_ram8kx8]
+kind = "ram"
+
+[cells.board_ram8kx8.ram]
+depth = 8192
+width = 8
+clock        = { pin = "CLK",  edge = "pos" }
+chip_enable  = { pin = "CEN",  polarity = "low" }
+write_enable = { pin = "GWEN", polarity = "low" }
+write_mask   = { pin = "WEN",  polarity = "low", granularity = "bit" }
+address      = "A"
+data_in      = "D"
+data_out     = "Q"

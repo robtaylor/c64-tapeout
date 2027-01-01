@@ -17,8 +17,9 @@ Normally run through ``make jacquard-test-ready``:
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
-from cosim_video import arg_parser, capture, read_screen, write_png
+from cosim_video import Frame, arg_parser, capture, read_screen, write_png
 
 TEXT, BACKGROUND = 14, 6        # light blue on blue, set by the KERNAL
 EXPECTED = {
@@ -29,7 +30,10 @@ EXPECTED = {
 
 
 def main() -> int:
-    out, flash_image, frames = capture(arg_parser(__doc__).parse_args())
+    return check(*capture(arg_parser(__doc__).parse_args()))
+
+
+def check(out: Path, flash_image: Path, frames: list[Frame]) -> int:
     edge, lines = frames[-1]
     write_png(out / "ready.png", lines)
     screen = read_screen(lines, flash_image, TEXT, BACKGROUND)
