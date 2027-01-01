@@ -60,25 +60,27 @@ FRAME_COUNTER_FROM = 256    # raster bit 8 set: border shows the frame counter
 
 
 # ---------------------------------------------------------------------------
-# Minimal two-pass 6502 assembler (only the opcodes this program needs).
+# Minimal two-pass 6502 assembler (only the opcodes that our test ROMs need).
 # ---------------------------------------------------------------------------
 OPCODES = {
     ("SEI", "imp"): 0x78, ("CLD", "imp"): 0xD8, ("CLC", "imp"): 0x18,
     ("TXS", "imp"): 0x9A, ("TYA", "imp"): 0x98, ("INX", "imp"): 0xE8,
-    ("DEX", "imp"): 0xCA, ("DEY", "imp"): 0x88, ("LSR", "acc"): 0x4A,
+    ("INY", "imp"): 0xC8, ("DEX", "imp"): 0xCA, ("DEY", "imp"): 0x88, ("LSR", "acc"): 0x4A,
     ("RTI", "imp"): 0x40,
     ("LDA", "imm"): 0xA9, ("LDX", "imm"): 0xA2, ("LDY", "imm"): 0xA0,
     ("AND", "imm"): 0x29, ("ADC", "imm"): 0x69, ("CPY", "imm"): 0xC0,
+    ("CPX", "imm"): 0xE0, ("EOR", "imm"): 0x49,
     ("LDA", "zp"): 0xA5, ("STA", "zp"): 0x85, ("INC", "zp"): 0xE6,
     ("LDA", "abs"): 0xAD, ("STA", "abs"): 0x8D, ("STX", "abs"): 0x8E,
     ("BIT", "abs"): 0x2C, ("JMP", "abs"): 0x4C,
-    ("LDA", "absx"): 0xBD, ("STA", "absx"): 0x9D,
+    ("INC", "abs"): 0xEE,
+    ("LDA", "absx"): 0xBD, ("STA", "absx"): 0x9D, ("STA", "absy"): 0x99,
     ("STA", "indy"): 0x91,
     ("BPL", "rel"): 0x10, ("BMI", "rel"): 0x30, ("BNE", "rel"): 0xD0,
     ("BEQ", "rel"): 0xF0, ("BCC", "rel"): 0x90,
 }
 OPERAND_BYTES = {"imp": 0, "acc": 0, "imm": 1, "zp": 1, "indy": 1, "rel": 1,
-                 "abs": 2, "absx": 2}
+                 "abs": 2, "absx": 2, "absy": 2}
 
 
 class Asm:
@@ -95,6 +97,25 @@ class Asm:
         assert (mnem, mode) in OPCODES, f"unsupported {mnem} {mode}"
         self.items.append(("op", mnem, mode, arg))
 
+    def data(self, data: bytes) -> None:
+        self.items.append(("data", data))
+
+    def copy_and_jump(self, block: bytes, dest: int) -> None:
+        """Copy ``block`` to ``dest`` and run it there. Ends the program, because the
+        block's bytes follow. Also defines ``nmi_irq``, which does nothing."""
+        assert len(block) <= 0x80, "the copy loop counts down through positive values"
+        self.op("LDX", "imm", len(block) - 1)
+        self.label("copy")
+        self.op("LDA", "absx", "block")
+        self.op("STA", "absx", dest)
+        self.op("DEX")
+        self.op("BPL", "rel", "copy")
+        self.op("JMP", "abs", dest)
+        self.label("nmi_irq")
+        self.op("RTI")
+        self.label("block")
+        self.data(block)
+
     def assemble(self) -> tuple[bytes, dict[str, int]]:
         labels: dict[str, int] = {}
         pc = self.origin
@@ -102,12 +123,18 @@ class Asm:
             if it[0] == "label":
                 assert it[1] not in labels, f"duplicate label {it[1]}"
                 labels[it[1]] = pc
+            elif it[0] == "data":
+                pc += len(it[1])
             else:
                 pc += 1 + OPERAND_BYTES[it[2]]
         out = bytearray()
         pc = self.origin
         for it in self.items:
             if it[0] == "label":
+                continue
+            if it[0] == "data":
+                out += it[1]
+                pc += len(it[1])
                 continue
             _, mnem, mode, arg = it
             val = labels[arg] if isinstance(arg, str) else arg
@@ -194,18 +221,8 @@ def kernal_program(loop_bytes: bytes) -> tuple[bytes, dict[str, int]]:
     a.op("DEX")
     a.op("BNE", "rel", "row")
     # Copy the raster loop into on-die SRAM and run it from there.
-    a.op("LDX", "imm", len(loop_bytes) - 1)
-    a.label("copy")
-    a.op("LDA", "absx", "loop_src")
-    a.op("STA", "absx", RAM_LOOP_ADDR)
-    a.op("DEX")
-    a.op("BPL", "rel", "copy")
-    a.op("JMP", "abs", RAM_LOOP_ADDR)
-    a.label("nmi_irq")
-    a.op("RTI")
-    a.label("loop_src")               # loop bytes are appended here
-    prog, labels = a.assemble()
-    return prog + loop_bytes, labels
+    a.copy_and_jump(loop_bytes, RAM_LOOP_ADDR)
+    return a.assemble()
 
 
 def expected_frame() -> dict:
@@ -237,36 +254,33 @@ def expected_frame() -> dict:
     }
 
 
-def main() -> None:
+def write_image(out: Path, prog: bytes, labels: dict[str, int],
+                patches: dict[int, int] | None = None) -> None:
+    """Write a flash image that boots ``prog`` in place of the KERNAL.
+
+    ``patches`` sets single bytes of the KERNAL region, by CPU address. BASIC and
+    CHARGEN are copied from the checked-in image, unchanged.
+    """
     assert KERNAL_OFF == 0, "KERNAL must sit at flash offset 0 (ADR 0005)"
     base = BASE_IMAGE.read_bytes()
     assert len(base) == IMAGE_SIZE, f"{BASE_IMAGE} is {len(base)} B, want {IMAGE_SIZE}"
-    image = bytearray(base)
-
-    loop_bytes = ram_loop()
-    prog, labels = kernal_program(loop_bytes)
-    assert len(loop_bytes) <= 0x80, "RAM loop must stay well below the stack top"
-    assert len(prog) <= G_BYTE_ADDR - KERNAL_BASE, "program would overlap G_BYTE"
-
     kernal = bytearray(KERNAL_SIZE)       # unused KERNAL bytes read as $00 (BRK)
     kernal[: len(prog)] = prog
-    kernal[G_BYTE_ADDR - KERNAL_BASE] = G_BYTE
+    patches = dict(patches or {})
+    for vector, label in ((0xFFFA, "nmi_irq"), (0xFFFC, "reset"), (0xFFFE, "nmi_irq")):
+        patches[vector], patches[vector + 1] = labels[label] & 0xFF, labels[label] >> 8
+    for addr, value in patches.items():
+        assert addr - KERNAL_BASE >= len(prog), f"program would overlap ${addr:04X}"
+        kernal[addr - KERNAL_BASE] = value
+    out.write_bytes(bytes(kernal) + base[KERNAL_SIZE:])
 
-    def vec(addr: int, target: int) -> None:
-        off = addr - KERNAL_BASE
-        kernal[off] = target & 0xFF
-        kernal[off + 1] = target >> 8
 
-    vec(0xFFFA, labels["nmi_irq"])        # NMI
-    vec(0xFFFC, labels["reset"])          # RESET
-    vec(0xFFFE, labels["nmi_irq"])        # IRQ/BRK
-    end = KERNAL_OFF + KERNAL_SIZE
-    image[KERNAL_OFF:end] = kernal
-    assert image[end:] == base[end:], "BASIC and CHARGEN must be untouched"
-
-    OUT.write_bytes(bytes(image))
+def main() -> None:
+    loop_bytes = ram_loop()
+    prog, labels = kernal_program(loop_bytes)
+    write_image(OUT, prog, labels, {G_BYTE_ADDR: G_BYTE})
     EXPECT_OUT.write_text(json.dumps(expected_frame(), indent=2) + "\n")
-    print(f"wrote {OUT} ({len(image)} bytes): program {len(prog)} B at "
+    print(f"wrote {OUT} ({IMAGE_SIZE} bytes): program {len(prog)} B at "
           f"${KERNAL_BASE:04X}, RAM loop {len(loop_bytes)} B at ${RAM_LOOP_ADDR:04X}")
     print(f"wrote {EXPECT_OUT}")
 

@@ -256,6 +256,16 @@ jacquard-test-ready: ## Boot NETLIST to BASIC and check that READY. is readable 
 	    $(JACQUARD_COSIM) --max-clock-edges $(READY_EDGES)
 .PHONY: jacquard-test-ready
 
+# Shows one graphics mode per frame and checks every pixel. The program needs six
+# frames to fill memory and five for the modes. Fails until the same plan is done.
+FETCH_EDGES        ?= 29000000
+
+jacquard-test-fetches: ## Check text, bitmap and sprite fetches in NETLIST's video frames
+	python3 scripts/check_fetch_frames.py --config $(COSIM_CONFIG) \
+	    --out-dir $(JACQUARD_OUT)/fetches -- \
+	    $(JACQUARD_COSIM) --max-clock-edges $(FETCH_EDGES)
+.PHONY: jacquard-test-fetches
+
 jacquard-test-synth: librelane-synth ## Synthesize the current RTL, then run jacquard-test on it
 	$(MAKE) jacquard-test NETLIST=$(SYNTH_VIEWS)/nl/chip_top.nl.v
 .PHONY: jacquard-test-synth

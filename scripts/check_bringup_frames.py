@@ -22,7 +22,7 @@ import json
 import sys
 from pathlib import Path
 
-from cosim_video import ROOT, arg_parser, capture, write_png
+from cosim_video import ROOT, arg_parser, capture, pixels, write_png
 
 EXPECTED = ROOT / "cocotb" / "fixtures" / "c64_bringup_expected.json"
 BRINGUP_ROM = ROOT / "cocotb" / "fixtures" / "c64_bringup_rom.bin"
@@ -33,10 +33,7 @@ def display_row(exp: dict) -> bytes:
     """Expected display row: cell c is colour ``c % colour_ram_mod`` where
     g_byte has a 1 bit (MSB = leftmost pixel) and bg_colour where it has a 0."""
     g, bg, mod = exp["g_byte"], exp["bg_colour"], exp["colour_ram_mod"]
-    return bytes(
-        (c % mod) if (g >> (7 - p)) & 1 else bg
-        for c in range(exp["display_columns"]) for p in range(8)
-    )
+    return b"".join(pixels(g, c % mod, bg) for c in range(exp["display_columns"]))
 
 
 def check_frame(lines: list[bytes], exp: dict, row: bytes) -> dict:

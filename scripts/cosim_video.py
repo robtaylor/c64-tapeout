@@ -130,18 +130,26 @@ WINDOW = (63, 140)              # first line and pixel of the text in a frame
 UNREADABLE = "?"
 
 
+def pixels(byte: int, ink: int, paper: int) -> bytes:
+    """One byte of graphics as 8 pixels, leftmost first."""
+    return bytes(ink if byte >> (7 - p) & 1 else paper for p in range(8))
+
+
+def char_rom(flash_image: Path) -> bytes:
+    [(offset, size)] = [(off, size) for name, size, off in REGIONS if name == "rom_chargen.sv"]
+    return flash_image.read_bytes()[offset:offset + size]
+
+
 def read_screen(lines: list[bytes], flash_image: Path, text: int, background: int) -> list[str]:
     """Return the text rows of a frame, with ``UNREADABLE`` for unknown cells.
 
     Matches each cell against the glyphs of screen codes 0 to 63 in the character
     ROM, drawn in colour ``text`` on ``background``.
     """
-    [offset] = [off for name, _, off in REGIONS if name == "rom_chargen.sv"]
-    rom = flash_image.read_bytes()[offset:]
+    rom = char_rom(flash_image)
     # Screen codes 0-31 are ASCII 64-95 and 32-63 are themselves.
     glyphs = {
-        bytes(text if byte >> (7 - p) & 1 else background
-              for byte in rom[c * 8:c * 8 + 8] for p in range(8)): chr(c + 64 if c < 32 else c)
+        b"".join(pixels(byte, text, background) for byte in rom[c * 8:c * 8 + 8]): chr(c + 64 if c < 32 else c)
         for c in range(64)
     }
     assert len(glyphs) == 64, "two characters share a glyph"
