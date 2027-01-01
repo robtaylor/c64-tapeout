@@ -8,6 +8,8 @@
 module chip_top #(
     parameter NUM_DVDD_PADS = `NUM_DVDD_PADS,
     parameter NUM_DVSS_PADS = `NUM_DVSS_PADS,
+    parameter NUM_VDD_PADS = `NUM_VDD_PADS,
+    parameter NUM_VSS_PADS = `NUM_VSS_PADS,
     parameter NUM_INPUT_PADS = `NUM_INPUT_PADS,
     parameter NUM_BIDIR_PADS = `NUM_BIDIR_PADS,
     parameter NUM_ANALOG_PADS = `NUM_ANALOG_PADS
@@ -56,6 +58,30 @@ module chip_top #(
     end
 
     for (genvar i=0; i<NUM_DVSS_PADS; i++) begin : dvss_pads
+        (* keep *)
+        gf180mcu_ws_io__dvss pad (
+            `ifdef USE_POWER_PINS
+            .DVDD   (VDD),
+            .DVSS   (VSS),
+            .VDD    (VDD)
+            `endif
+        );
+    end
+
+    // The template's core supply pads. These I/O cells join the core and I/O supplies, so
+    // they are the same cells as above and the board must feed both from one supply.
+    for (genvar i=0; i<NUM_VDD_PADS; i++) begin : vdd_pads
+        (* keep *)
+        gf180mcu_ws_io__dvdd pad (
+            `ifdef USE_POWER_PINS
+            .DVDD   (VDD),
+            .DVSS   (VSS),
+            .VSS    (VSS)
+            `endif
+        );
+    end
+
+    for (genvar i=0; i<NUM_VSS_PADS; i++) begin : vss_pads
         (* keep *)
         gf180mcu_ws_io__dvss pad (
             `ifdef USE_POWER_PINS
